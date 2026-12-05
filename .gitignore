@@ -1,0 +1,65 @@
+# Environment / secrets (never commit real keys)
+.env
+.env.local
+.env.*.local
+! .env.example
+
+# Claude Code local tooling (may contain session keys / handoff notes)
+.claude/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+.cache
+.vscode/
+
+# Node / frontend
+node_modules/
+.next/
+out/
+*.pnpm-debug.log
+
+# App runtime artifacts
+uploads/
+studies/
+sandbox/
+*.db
+*.sqlite
+*.sqlite3
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Test artifacts (local smoke-test outputs)
+backend/nim_test_out.txt
+backend/spe1.zip
+backend/spe1_deck/
+backend/*nim_test_out.txt
+
+# TypeScript build info
+*.tsbuildinfo

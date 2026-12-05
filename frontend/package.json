@@ -1,0 +1,35 @@
+{
+  "name": "petroflow-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PetroFlow AI — Upstream oil & gas reservoir simulation dashboard (Next.js 15 App Router)",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@react-three/fiber": "^8.17.0",
+    "@react-three/drei": "^9.110.0",
+    "clsx": "^2.1.0",
+    "echarts": "^5.5.0",
+    "lucide-react": "^0.468.0",
+    "next": "15.1.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "echarts-for-react": "^3.0.2",
+    "tailwind-merge": "^2.5.0",
+    "three": "^0.171.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.0"
+  }
+}

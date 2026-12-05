@@ -1,0 +1,43 @@
+version: "3.8"
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY}
+      - NIM_MAX_RPM=35
+      - CELERY_TASK_ALWAYS_EAGER=true
+      - REDIS_URL=redis://redis:6379/0
+      - OPM_FLOW_BIN=flow
+    volumes:
+      - ./backend:/app/backend
+      - petroflow_studies:/app/backend/studies
+    depends_on:
+      - redis
+
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: celery -A app.workers.celery_app worker --loglevel=info
+    environment:
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY}
+      - CELERY_TASK_ALWAYS_EAGER=true
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - ./backend:/app/backend
+    depends_on:
+      - redis
+      - backend
+
+volumes:
+  petroflow_studies:
