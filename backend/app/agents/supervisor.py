@@ -151,8 +151,6 @@ class Supervisor:
             merged.well_plan = wp_result["well_plan"]
         if doe_result.get("doe_runs"):
             merged.doe_runs = doe_result.get("doe_runs", [])
-        if doe_result.get("converged_runs") is not None:
-            pass  # converged_runs is computed at report time from doe_runs
 
         return self._serialize(merged)
 
@@ -162,12 +160,10 @@ class Supervisor:
 
         LangGraph guarantees this node only runs after all upstream nodes
         (subsurface, well_planning, doe) have emitted their state.  We merge
-        the subsurface_report and well_plan from the branch outputs.
+        the subsurface_report and well_plan from the branch results.
         """
         st = StudyState(**state) if not isinstance(state, StudyState) else state
 
-        # Merge subsurface_report and well_plan from branch results if present
-        # in the incoming state dict (LangGraph merges parallel branch states).
         if isinstance(state, dict):
             branch_report = state.get("subsurface_report")
             branch_plan = state.get("well_plan")
@@ -245,8 +241,12 @@ class Supervisor:
         report = {
             "study_id": state.study_id,
             "status": state.status.value,
-            "unit_system": state.audit_report.unit_system.value if state.audit_report else None,
-            "deck_sha256": state.audit_report.deck_sha256 if state.audit_report else None,
+            "unit_system": (
+                state.audit_report.unit_system.value if state.audit_report else None
+            ),
+            "deck_sha256": (
+                state.audit_report.deck_sha256 if state.audit_report else None
+            ),
             "doe_runs": len(state.doe_runs),
             "converged_runs": sum(1 for r in state.doe_runs if r.converged),
             # Tier-1 physics summary fields.
@@ -267,7 +267,9 @@ class Supervisor:
             "subsurface_report": state.subsurface_report,
             "well_plan": state.well_plan,
             "surrogate_metrics": (
-                state.surrogate_metrics.model_dump() if state.surrogate_metrics else {}
+                state.surrogate_metrics.model_dump()
+                if state.surrogate_metrics
+                else {}
             ),
             "best_npv": opt.best_npv if opt else None,
             "best_recovery_factor": opt.best_recovery_factor if opt else None,
@@ -276,7 +278,9 @@ class Supervisor:
             "p90_npv": opt.p90_npv if opt else None,
             "top3": state.top3,
             "violations": state.validation.violations if state.validation else [],
-            "drift_detected": state.validation.drift_detected if state.validation else False,
+            "drift_detected": state.validation.drift_detected
+            if state.validation
+            else False,
         }
         state.report = report
         state.advance(StudyStatus.COMPLETED)
@@ -290,8 +294,12 @@ class Supervisor:
 
     async def run_study(self, study_id: str, upload_path: str) -> dict[str, Any]:
         """Run a complete autonomous study and return the final report dict."""
-        initial = StudyState(study_id=study_id, upload_path=upload_path, status=StudyStatus.INTAKE)
-        config = {"configurable": {"thread_id": study_id}} if self.graph.checkpointer else {}
+        initial = StudyState(
+            study_id=study_id, upload_path=upload_path, status=StudyStatus.INTAKE
+        )
+        config = (
+            {"configurable": {"thread_id": study_id}} if self.graph.checkpointer else {}
+        )
         final_state: dict = initial.model_dump()
         async for event in self.graph.astream(initial.model_dump(), config=config):
             # Each event is {node_name: state_dict}; keep the latest overall.
@@ -302,5 +310,8 @@ class Supervisor:
 
 async def run_study(study_id: str, upload_path: str) -> dict[str, Any]:
     """Convenience top-level entrypoint used by Celery tasks and the API."""
-    supervisor = Supervisor(nim_gateway=None, db_path=str(settings.STUDY_ROOT / "langgraph.sqlite"))
+    supervisor = Supervisor(
+        nim_gateway=None,
+        db_path=str(settings.STUDY_ROOT / "langgraph.sqlite"),
+    )
     return await supervisor.run_study(study_id, upload_path)
