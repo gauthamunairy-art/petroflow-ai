@@ -1,13 +1,15 @@
 {
   "name": "petroflow-frontend",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "PetroFlow AI — evidence-first OPM reservoir simulation workbench",
+  "description": "PetroFlow AI — evidence-first OPM reservoir simulation workstation",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "lint": "next lint",
+    "test:unit": "vitest run",
     "test:e2e": "playwright test"
   },
   "dependencies": {
@@ -25,13 +27,18 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",
+    "@testing-library/react": "^16.1.0",
     "@types/node": "^22",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.171.0",
+    "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "jsdom": "^25.0.1",
     "playwright": "^1.65.2",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.6"
   }
 }
