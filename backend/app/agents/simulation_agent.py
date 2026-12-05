@@ -1,196 +1,158 @@
-"""DOE & Simulation Runner Agent.
-
-Uses Latin Hypercube Sampling (LHS) to generate parameter/well-location
-perturbations in .DATA decks, executes OPM Flow subprocesses in a bounded
-worker pool, parses .UNSMRY summary outputs, normalizes units, and flags
-non-convergent runs.
-"""
-
 from __future__ import annotations
 
 import asyncio
-import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-
-import numpy as np
-import structlog
-from scipy.stats import qmc
+from uuid import uuid4
 
 from app.config import settings
-from app.models import DoERun, StudyState, StudyStatus
+from app.models import (
+    DoERun,
+    Provenance,
+    SimulationRunStatus,
+    StudyState,
+    StudyStatus,
+    ValueSource,
+)
 from app.services.opm_wrapper import (
     OPMError,
-    Perturbation,
-    RunResult,
-    deck_sha256,
+    deck_family_sha256,
     is_available,
-    perturb_deck,
+    prepare_run_case,
+    read_summary,
     run_flow,
+    write_run_manifest,
 )
-
-logger = structlog.get_logger(__name__)
-
-SUMMARY_RE = re.compile(r"(\S+)\s+([\d.Ee\+\-]+)")
 
 
 class SimulationAgent:
     def __init__(self, pool_size: int | None = None) -> None:
-        self.pool_size = pool_size or settings.OPM_WORKER_POOL_SIZE
-        self._executor = ThreadPoolExecutor(max_workers=self.pool_size)
-
-    # ------------------------------------------------------------------ entrypoint
+        self._executor = ThreadPoolExecutor(
+            max_workers=pool_size or settings.effective_worker_count(),
+            thread_name_prefix="opm-run",
+        )
 
     async def run_doe(self, state: StudyState) -> StudyState:
         state.advance(StudyStatus.DOE_SAMPLING)
-        deck_path = state.upload_path
-        if not deck_path or not Path(deck_path).exists():
-            state.error = f"no deck to sample: {deck_path}"
+
+        try:
+            deck_path = self._resolve_deck(state.upload_path)
+        except OPMError as exc:
+            return self._block(state, str(exc))
+
+        if not is_available():
+            return self._block(
+                state,
+                "Real OPM Flow is unavailable. Install backend[sim] on Linux x86-64 "
+                "or use WSL2/Docker. Synthetic production results are disabled.",
+            )
+
+        loop = asyncio.get_running_loop()
+        try:
+            base_run = await loop.run_in_executor(
+                self._executor,
+                self._run_base_case,
+                deck_path,
+                state.study_id,
+            )
+        except Exception as exc:
+            state.error = f"Base OPM simulation failed: {exc}"
             state.advance(StudyStatus.FAILED)
             return state
 
-        if not is_available():
-            # Deterministic synthetic fallback so the rest of the pipeline can
-            # be exercised and tested locally without OPM Flow installed.
-            logger.warning("opm_flow_unavailable_using_synthetic_runs")
-            state.doe_runs = self._synthetic_doe(state.study_id)
-            state.advance(StudyStatus.SURROGATE_TRAINING)
+        state.doe_runs = [base_run]
+
+        if base_run.status is not SimulationRunStatus.SUCCEEDED:
+            state.error = base_run.error or "Base OPM simulation failed."
+            state.advance(StudyStatus.FAILED)
             return state
 
-        base_text = Path(deck_path).read_text(errors="ignore")
-        n_runs = 24  # modest DOE for local testing; scale up on real hardware
-        seeds = list(range(42, 42 + n_runs))
-        sampler = qmc.LatinHypercube(d=3, seed=42)
-        samples = sampler.random(n=n_runs)
-
-        perturbations = []
-        for row in samples:
-            # Parameters: permeability multiplier, porosity multiplier, water-cut target
-            perturbations.append(
-                {
-                    "k_multiplier": float(0.5 + 1.5 * row[0]),
-                    "porosity_multiplier": float(0.7 + 0.6 * row[1]),
-                    "target_wct": float(0.1 + 0.8 * row[2]),
-                }
-            )
-
-        runs: list[DoERun] = []
-        loop = asyncio.get_running_loop()
-        tasks = [
-            loop.run_in_executor(
-                self._executor,
-                self._run_one,
-                base_text,
-                perturbations[i],
-                seeds[i],
-                state.study_id,
-            )
-            for i in range(n_runs)
-        ]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        for i, res in enumerate(results):
-            if isinstance(res, Exception):
-                logger.warning("doe_run_failed", run=i, error=str(res))
-                continue
-            runs.append(res)
-
-        state.doe_runs = runs
-        converged = sum(1 for r in runs if r.converged)
-        logger.info("doe_complete", runs=len(runs), converged=converged)
-        state.advance(StudyStatus.SURROGATE_TRAINING)
+        state.report = {
+            "study_id": state.study_id,
+            "status": StudyStatus.COMPLETED.value,
+            "solver_tier": "OPM Flow Verified",
+            "doe_runs": 1,
+            "converged_runs": 1,
+            "base_run": base_run.model_dump(mode="json"),
+            "note": (
+                "Phase 0 runs the uploaded base deck through real OPM Flow. "
+                "DOE, surrogate training and optimisation remain blocked until typed "
+                "deck overrides and INIT read-back verification are implemented."
+            ),
+        }
+        state.advance(StudyStatus.COMPLETED)
         return state
 
-    # ------------------------------------------------------------------ single run
+    def _run_base_case(self, source_deck: Path, study_id: str) -> DoERun:
+        run_id = f"{study_id}-{uuid4().hex[:10]}"
+        run_dir = settings.SANDBOX_ROOT / study_id / run_id
+        copied_deck = prepare_run_case(source_deck, run_dir)
 
-    def _run_one(self, base_text: str, params: dict, seed: int, study_id: str) -> DoERun:
-        import tempfile
-
-        from app.services.opm_wrapper import perturb_deck as _perturb
-
-        run_dir = Path(tempfile.mkdtemp(prefix=f"petroflow_{study_id}_run{seed}_"))
-        perturbed = _perturb(
-            base_text,
-            [
-                Perturbation(keyword="MULTIPLY", replacements={"K": str(params["k_multiplier"])}),
-                Perturbation(keyword="PORO", replacements={"PORO": str(params["porosity_multiplier"])}),
-            ],
+        result = run_flow(
+            copied_deck,
+            cwd=copied_deck.parent,
+            timeout_seconds=settings.OPM_FLOW_TIMEOUT_SECONDS,
         )
-        deck_name = f"doe_{seed}.DATA"
-        deck_path = run_dir / deck_name
-        deck_path.write_text(perturbed, encoding="utf-8")
 
-        try:
-            result: RunResult = run_flow(deck_path, cwd=run_dir, timeout_seconds=900)
-        except OPMError as exc:
-            logger.warning("opm_run_error", run=seed, error=str(exc))
-            return DoERun(
-                run_id=f"{study_id}-{seed}",
-                seed=seed,
-                parameters=params,
-                deck_path=str(deck_path),
-                converged=False,
-            )
+        summary = None
+        if result.status is SimulationRunStatus.SUCCEEDED:
+            summary = read_summary(result.case_root)
 
-        parsed = self._parse_summary(result.summary_path) if result.summary_path else {}
-        converged = result.returncode == 0 and bool(parsed)
+        write_run_manifest(
+            run_dir / "manifest.json",
+            source_deck=source_deck,
+            run_result=result,
+            parameters={},
+        )
 
+        values = summary.values if summary else {}
         return DoERun(
-            run_id=f"{study_id}-{seed}",
-            seed=seed,
-            parameters=params,
-            deck_path=str(deck_path),
-            converged=converged,
-            time_series_path=str(result.summary_path) if result.summary_path else "",
-            final_oil_rate=parsed.get("oil_rate"),
-            final_water_cut=parsed.get("water_cut"),
-            avg_bottom_hole_pressure=parsed.get("bhp"),
-            cumulative_oil=parsed.get("cum_oil"),
+            run_id=run_id,
+            seed=0,
+            parameters={},
+            deck_path=str(copied_deck.name),
+            status=result.status,
+            converged=result.status is SimulationRunStatus.SUCCEEDED,
+            time_series_path=result.summary_path or "",
+            final_oil_rate=values.get("final_oil_rate"),
+            final_water_cut=values.get("final_water_cut"),
+            avg_bottom_hole_pressure=values.get("avg_bottom_hole_pressure"),
+            cumulative_oil=values.get("cumulative_oil"),
+            end_day=summary.end_day if summary else None,
+            runtime_seconds=result.runtime_seconds,
+            warnings=result.warnings,
+            error=result.error,
+            units=summary.units if summary else {},
+            provenance=Provenance(
+                source=ValueSource.SIMULATOR,
+                method="OPM Flow black-oil simulation",
+                version="2026.10",
+                input_hashes={"deck_family": deck_family_sha256(source_deck.parent)},
+            ),
         )
-
-    # ------------------------------------------------------------------ helpers
 
     @staticmethod
-    def _parse_summary(summary_path: str | Path) -> dict:
-        out: dict = {}
-        try:
-            text = Path(summary_path).read_text(errors="ignore")
-        except OSError:
-            return out
-        for line in text.splitlines():
-            for token in ("FPR", "FWPT", "BHP", "NPO", "WWCT"):
-                if token in line.upper():
-                    m = SUMMARY_RE.search(line)
-                    if m:
-                        try:
-                            out[token.lower()] = float(m.group(2))
-                        except ValueError:
-                            pass
-        return out
+    def _resolve_deck(upload_path: str) -> Path:
+        if not upload_path:
+            raise OPMError("No uploaded deck is associated with this study.")
 
-    # ------------------------------------------------------------------ synthetic fallback
+        candidate = Path(upload_path).resolve()
+        if candidate.is_file() and candidate.suffix.upper() == ".DATA":
+            return candidate
 
-    def _synthetic_doe(self, study_id: str) -> list[DoERun]:
-        """Deterministic surrogate-ready runs when OPM Flow is absent."""
-        rng = np.random.default_rng(7)
-        runs: list[DoERun] = []
-        for i in range(12):
-            k = float(0.5 + 1.5 * i / 11)
-            poro = float(0.7 + 0.6 * i / 11)
-            wct = float(0.1 + 0.8 * rng.random())
-            bhp = float(2500 + 1500 * rng.random())
-            oil_rate = float(max(0, 1000 * k * poro * (1 - wct) * (0.9 + 0.2 * rng.random())))
-            cum_oil = float(oil_rate * 365 * 0.8)
-            runs.append(
-                DoERun(
-                    run_id=f"{study_id}-syn-{i}",
-                    seed=i,
-                    parameters={"k_multiplier": k, "porosity_multiplier": poro, "target_wct": wct},
-                    deck_path="synthetic",
-                    converged=True,
-                    final_oil_rate=oil_rate,
-                    final_water_cut=wct,
-                    avg_bottom_hole_pressure=bhp,
-                    cumulative_oil=cum_oil,
-                )
-            )
-        return runs
+        if candidate.is_dir():
+            decks = sorted(candidate.rglob("*.DATA"))
+            if not decks:
+                raise OPMError("The uploaded package contains no .DATA deck.")
+            if len(decks) > 1:
+                names = ", ".join(path.name for path in decks[:10])
+                raise OPMError(f"Multiple main decks were found. Select one explicitly: {names}")
+            return decks[0]
+
+        raise OPMError(f"Uploaded path does not exist: {candidate.name}")
+
+    @staticmethod
+    def _block(state: StudyState, reason: str) -> StudyState:
+        state.error = reason
+        state.advance(StudyStatus.BLOCKED)
+        return state

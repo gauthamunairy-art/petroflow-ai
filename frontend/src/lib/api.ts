@@ -1,11 +1,5 @@
-/**
- * PetroFlow AI — API client for the FastAPI backend.
- *
- * All AI calls proxy through FastAPI; the NVIDIA_API_KEY is never exposed to
- * the browser. Uses fetch for REST and EventSource for SSE telemetry.
- */
-
-export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000"
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000"
 
 export type StudyStatus =
   | "INTAKE"
@@ -21,7 +15,31 @@ export type StudyStatus =
   | "PHYSICS_VALIDATION"
   | "REPORTING"
   | "COMPLETED"
+  | "BLOCKED"
+  | "CANCELLED"
   | "FAILED"
+
+export type SimulationRunStatus =
+  | "succeeded"
+  | "failed_input"
+  | "failed_convergence"
+  | "timeout"
+  | "cancelled"
+
+export interface Provenance {
+  source:
+    | "measured"
+    | "user_input"
+    | "assumption"
+    | "correlation"
+    | "analytic_model"
+    | "simulator"
+    | "surrogate"
+    | "llm_extracted"
+  method: string
+  version: string
+  input_hashes: Record<string, string>
+}
 
 export interface AuditReport {
   study_id: string
@@ -40,22 +58,36 @@ export interface DoERun {
   seed: number
   parameters: Record<string, number>
   deck_path: string
+  status: SimulationRunStatus
   converged: boolean
   time_series_path: string
   final_oil_rate: number | null
   final_water_cut: number | null
   avg_bottom_hole_pressure: number | null
   cumulative_oil: number | null
+  end_day: number | null
+  runtime_seconds: number | null
+  warnings: string[]
+  error: string | null
+  units: Record<string, string>
+  provenance: Provenance | null
 }
 
-export interface OptimizationTrial {
-  trial_id: number
-  parameters: Record<string, number>
-  npv: number
-  recovery_factor: number
-  water_cut: number
-  avg_bhp: number
-  constraints_ok: boolean
+export interface StudyState {
+  study_id: string
+  status: StudyStatus
+  upload_path: string
+  audit_report: AuditReport | null
+  missing_files: string[]
+  doe_runs: DoERun[]
+  optimization_result: OptimizationResult | null
+  report: Record<string, unknown>
+  error: string | null
+}
+
+export interface StudyEvent {
+  study_id: string
+  status: StudyStatus
 }
 
 export interface OptimizationResult {
@@ -68,201 +100,146 @@ export interface OptimizationResult {
   p10_npv: number
   p50_npv: number
   p90_npv: number
-  tornado: Record<string, number>[]
-  top3: Record<string, unknown>[]
+  tornado: Array<Record<string, unknown>>
+  top3: Array<Record<string, unknown>>
 }
 
-export interface CriticReport {
-  passed: boolean
-  violations: string[]
-  drift_detected: boolean
-  resample_recommended: boolean
-  max_surrogate_error_percent: number | null
+export interface OptimizationTrial {
+  trial_id: number
+  parameters: Record<string, number>
+  npv: number
+  recovery_factor: number
+  water_cut: number
+  avg_bhp: number
+  constraints_ok: boolean
 }
 
-export interface StudyManifest {
-  study_id: string
-  status: StudyStatus
-  random_seeds: Record<string, number>
-  opm_flow_version: string | null
-  deck_sha256: string
-  surrogate_metrics: {
-    r2: Record<string, number>
-    rmse: Record<string, number>
-    rel_l2: Record<string, number>
-    held_out_runs: number
-  }
-  economics: Record<string, unknown>
-  nim_traces: Record<string, unknown>[]
-  artifacts: string[]
-}
-
-export interface WellIPRSummary {
-  well: string | null
-  wi: number | null
-  pi: number | null
-  qmax: number | null
-  rate_stb_d: number | null
-  bhp_psia: number | null
+export interface StudyPhysicsSummary {
+  solver_tier: string | null
+  ooip: number | null
+  heterogeneity_vdp_lorenz: {
+    vdp: number | null
+    lorenz_lc: number | null
+  } | null
+  mbe_drive: string | null
+  dca_eur: number | null
+  waterflood_breakthrough: WaterfloodBreakthrough | null
+  well_ipr_summary: WellIPRSummary[]
 }
 
 export interface WaterfloodBreakthrough {
   sw_breakthrough: number | null
   fw_at_breakthrough: number | null
-  water_cut_at_breakthrough: number | null
 }
 
-export interface HeterogeneityVDPLorenz {
-  vdp: number | null
-  lorenz_lc: number | null
+export interface WellIPRSummary {
+  well: string | number
+  qmax: number | null
+  pi: number | null
+  bhp_psia: number | null
+  rate_stb_d: number | null
 }
 
-export interface StudyPhysicsSummary {
-  ooip: number | null
-  mbe_drive: string | null
-  waterflood_breakthrough: WaterfloodBreakthrough | null
-  dca_eur: number | null
-  well_ipr_summary: WellIPRSummary[]
-  heterogeneity_vdp_lorenz: HeterogeneityVDPLorenz | null
-  solver_tier: string | null
-}
-
-export interface StudyState {
-  study_id: string
-  status: StudyStatus
-  upload_path: string
-  audit_report: AuditReport | null
-  missing_files: string[]
-  doe_runs: DoERun[]
-  subsurface_report: Record<string, unknown> | null
-  well_plan: Record<string, unknown> | null
-  surrogate_path: string
-  surrogate_metrics: {
-    r2: Record<string, number>
-    rmse: Record<string, number>
-    rel_l2: Record<string, number>
-    held_out_runs: number
-  }
-  optimization_result: OptimizationResult | null
-  top3: Record<string, unknown>[]
-  validation: CriticReport | null
-  report: Record<string, unknown>
-  nim_traces: Record<string, unknown>[]
-  manifest: StudyManifest | null
-  error: string | null
-  physics_summary: StudyPhysicsSummary | null
-}
-
-export interface StudyEvent {
-  event: string
-  data: {
-    study_id: string
-    status: StudyStatus
-    report: Record<string, unknown> | null
-    error: string | null
+export interface Readiness {
+  status: "ready" | "degraded" | string
+  opm_flow_available: boolean
+  nim: Record<string, unknown>
+  settings: {
+    max_rpm: number
+    study_root: string
   }
 }
 
-export interface GapSubmission {
-  study_id: string
-  files: { name: string; content: ArrayBuffer }[]
+async function readError(response: Response): Promise<string> {
+  const text = await response.text().catch(() => "")
+  if (!text) return `${response.status} ${response.statusText}`
+
+  try {
+    const parsed = JSON.parse(text) as { detail?: string }
+    return parsed.detail ?? text
+  } catch {
+    return text
+  }
 }
 
-/** Create a study by uploading a zip/folder. */
-export async function createStudy(file: File): Promise<{ study_id: string; status: StudyStatus; upload_path: string }> {
+export async function createStudy(
+  file: File,
+): Promise<{ study_id: string; status: StudyStatus; upload_path: string }> {
   const form = new FormData()
   form.append("file", file)
 
-  const res = await fetch(`${API_BASE}/studies`, {
+  const response = await fetch(`${API_BASE}/studies`, {
     method: "POST",
     body: form,
   })
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "")
-    throw new Error(`Failed to create study (${res.status}): ${text}`)
-  }
-
-  return res.json()
+  if (!response.ok) throw new Error(await readError(response))
+  return response.json()
 }
 
-/** Fetch current study state + report. */
 export async function getStudy(studyId: string): Promise<StudyState> {
-  const res = await fetch(`${API_BASE}/studies/${encodeURIComponent(studyId)}`, {
-    method: "GET",
-    cache: "no-store",
-  })
+  const response = await fetch(
+    `${API_BASE}/studies/${encodeURIComponent(studyId)}`,
+    { cache: "no-store" },
+  )
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "")
-    throw new Error(`Failed to fetch study (${res.status}): ${text}`)
-  }
-
-  return res.json()
+  if (!response.ok) throw new Error(await readError(response))
+  return response.json()
 }
 
-/** Submit missing files to unblock AWAITING_GAPS. */
-export async function submitGaps(studyId: string, files: File[]): Promise<void> {
+export async function submitGaps(
+  studyId: string,
+  files: File[],
+): Promise<void> {
   const form = new FormData()
-  for (const f of files) {
-    form.append("files", f)
-  }
-  form.append("study_id", studyId)
+  files.forEach((file) => form.append("files", file))
 
-  const res = await fetch(`${API_BASE}/studies/${encodeURIComponent(studyId)}/gaps`, {
-    method: "POST",
-    body: form,
-  })
+  const response = await fetch(
+    `${API_BASE}/studies/${encodeURIComponent(studyId)}/gaps`,
+    {
+      method: "POST",
+      body: form,
+    },
+  )
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "")
-    throw new Error(`Failed to submit gaps (${res.status}): ${text}`)
-  }
+  if (!response.ok) throw new Error(await readError(response))
 }
 
-/**
- * Subscribe to SSE telemetry for a study. Calls `onEvent` with each parsed
- * StudyEvent. Returns an abort function.
- */
+export async function readyz(): Promise<Readiness> {
+  const response = await fetch(`${API_BASE}/readyz`, { cache: "no-store" })
+
+  const body = (await response.json().catch(() => ({
+    status: "degraded",
+    opm_flow_available: false,
+    nim: {},
+    settings: { max_rpm: 35, study_root: "" },
+  }))) as Readiness
+
+  return body
+}
+
 export function subscribeToStudyEvents(
   studyId: string,
-  onEvent: (event: StudyEvent) => void,
+  onUpdate: (state: StudyState) => void,
+  onConnectionChange?: (connected: boolean) => void,
 ): () => void {
-  const es = new EventSource(`${API_BASE}/studies/${encodeURIComponent(studyId)}/events`)
+  const source = new EventSource(
+    `${API_BASE}/studies/${encodeURIComponent(studyId)}/events`,
+  )
 
-  es.onmessage = (ev: MessageEvent) => {
+  const consume = (event: MessageEvent<string>) => {
     try {
-      const parsed: StudyEvent = JSON.parse(ev.data)
-      onEvent(parsed)
+      const parsed = JSON.parse(event.data) as StudyState
+      onUpdate(parsed)
     } catch {
-      // Ignore unparseable messages
+      // Polling remains active if a malformed event is received.
     }
   }
 
-  es.onerror = () => {
-    es.close()
-  }
+  source.addEventListener("status", consume as EventListener)
+  source.onmessage = consume
+  source.onopen = () => onConnectionChange?.(true)
+  source.onerror = () => onConnectionChange?.(false)
 
-  return () => {
-    es.close()
-  }
-}
-
-/** Health check. */
-export async function healthz(): Promise<{ status: string }> {
-  const res = await fetch(`${API_BASE}/healthz`, { cache: "no-store" })
-  if (!res.ok) throw new Error(`healthz failed (${res.status})`)
-  return res.json()
-}
-
-/** Readiness check (includes NIM RPM headroom). */
-export async function readyz(): Promise<{
-  status: string
-  opm_flow_available: boolean
-  nim: unknown
-  settings: { max_rpm: number; study_root: string }
-}> {
-  const res = await fetch(`${API_BASE}/readyz`, { cache: "no-store" })
-  if (!res.ok) throw new Error(`readyz failed (${res.status})`)
-  return res.json()
+  return () => source.close()
 }

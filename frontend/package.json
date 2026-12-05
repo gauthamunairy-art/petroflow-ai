@@ -1,14 +1,14 @@
 {
   "name": "petroflow-frontend",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "PetroFlow AI — Upstream oil & gas reservoir simulation dashboard (Next.js 15 App Router)",
+  "description": "PetroFlow AI — evidence-first OPM reservoir simulation workbench",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

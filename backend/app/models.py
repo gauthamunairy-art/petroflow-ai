@@ -1,9 +1,3 @@
-"""Shared domain models, enums, and the LangGraph study state schema.
-
-These are the contracts every agent and service imports.  Keep this module free
-of third-party AI/OPM imports so it stays importable in unit tests.
-"""
-
 from __future__ import annotations
 
 from enum import Enum
@@ -14,9 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class UnitSystem(str, Enum):
-    METRIC = "METRIC"    # sm3/d, bara, m
-    FIELD = "FIELD"      # stb/d, psia, ft
-    LAB = "LAB"          # core/PVT lab units
+    METRIC = "METRIC"
+    FIELD = "FIELD"
+    LAB = "LAB"
     UNKNOWN = "UNKNOWN"
 
 
@@ -24,7 +18,6 @@ class StudyStatus(str, Enum):
     INTAKE = "INTAKE"
     AUDIT = "AUDIT"
     AWAITING_GAPS = "AWAITING_GAPS"
-    # Parallel branches (LangGraph Send() fan-out / fan-in)
     SUBSURFACE_SCREENING = "SUBSURFACE_SCREENING"
     SUBSURFACE_COMPLETE = "SUBSURFACE_COMPLETE"
     WELL_PLANNING = "WELL_PLANNING"
@@ -35,6 +28,8 @@ class StudyStatus(str, Enum):
     PHYSICS_VALIDATION = "PHYSICS_VALIDATION"
     REPORTING = "REPORTING"
     COMPLETED = "COMPLETED"
+    BLOCKED = "BLOCKED"
+    CANCELLED = "CANCELLED"
     FAILED = "FAILED"
 
 
@@ -50,6 +45,32 @@ class DeckKeyword(str, Enum):
     @classmethod
     def required(cls) -> list["DeckKeyword"]:
         return [cls.RUNSPEC, cls.GRID, cls.PROPS, cls.SOLUTION, cls.SCHEDULE]
+
+
+class ValueSource(str, Enum):
+    MEASURED = "measured"
+    USER_INPUT = "user_input"
+    ASSUMPTION = "assumption"
+    CORRELATION = "correlation"
+    ANALYTIC_MODEL = "analytic_model"
+    SIMULATOR = "simulator"
+    SURROGATE = "surrogate"
+    LLM_EXTRACTED = "llm_extracted"
+
+
+class SimulationRunStatus(str, Enum):
+    SUCCEEDED = "succeeded"
+    FAILED_INPUT = "failed_input"
+    FAILED_CONVERGENCE = "failed_convergence"
+    TIMEOUT = "timeout"
+    CANCELLED = "cancelled"
+
+
+class Provenance(BaseModel):
+    source: ValueSource
+    method: str
+    version: str = ""
+    input_hashes: dict[str, str] = Field(default_factory=dict)
 
 
 class AuditReport(BaseModel):
@@ -85,12 +106,27 @@ class DoERun(BaseModel):
     seed: int
     parameters: dict[str, float] = Field(default_factory=dict)
     deck_path: str = ""
+    status: SimulationRunStatus = SimulationRunStatus.FAILED_INPUT
     converged: bool = False
     time_series_path: str = ""
     final_oil_rate: float | None = None
     final_water_cut: float | None = None
     avg_bottom_hole_pressure: float | None = None
     cumulative_oil: float | None = None
+    end_day: float | None = None
+    runtime_seconds: float | None = None
+    warnings: list[str] = Field(default_factory=list)
+    error: str | None = None
+    units: dict[str, str] = Field(
+        default_factory=lambda: {
+            "final_oil_rate": "stb/d",
+            "final_water_cut": "fraction",
+            "avg_bottom_hole_pressure": "psia",
+            "cumulative_oil": "stb",
+            "end_day": "day",
+        }
+    )
+    provenance: Provenance | None = None
 
 
 class SurrogateMetrics(BaseModel):
@@ -145,8 +181,6 @@ class StudyManifest(BaseModel):
 
 
 class StudyState(BaseModel):
-    """LangGraph checkpointable study state.  All agent nodes read/write this."""
-
     study_id: str = Field(default_factory=lambda: uuid4().hex)
     status: StudyStatus = StudyStatus.INTAKE
     upload_path: str = ""

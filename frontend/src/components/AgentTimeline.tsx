@@ -28,7 +28,7 @@ import {
   subscribeToStudyEvents,
   readyz,
   getStudy,
-  type StudyEvent,
+  type StudyState,
   type StudyStatus,
 } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -85,11 +85,13 @@ const STATUS_COLOR: Record<StudyStatus, string> = {
   PHYSICS_VALIDATION: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
   REPORTING: "bg-amber-500/10 text-amber-400 border-amber-500/20",
   COMPLETED: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
+  BLOCKED: "bg-rose-500/10 text-rose-400 border-rose-500/20",
+  CANCELLED: "bg-slate-500/10 text-slate-400 border-slate-500/20",
   FAILED: "bg-rose-500/10 text-rose-400 border-rose-500/20",
 }
 
 export function AgentTimeline({ studyId }: { studyId?: string | null }) {
-  const [events, setEvents] = useState<StudyEvent[]>([])
+  const [events, setEvents] = useState<StudyState[]>([])
   const [status, setStatus] = useState<StudyStatus | null>(null)
   const [rpmHeadroom, setRpmHeadroom] = useState<number | null>(null)
   const [connected, setConnected] = useState(false)
@@ -107,9 +109,9 @@ export function AgentTimeline({ studyId }: { studyId?: string | null }) {
     }
     esRef.current = subscribeToStudyEvents(studyId, (ev) => {
       setEvents((prev) => [...prev, ev])
-      setStatus(ev.data.status)
+      setStatus(ev.status)
       setConnected(true)
-      const key = ev.data.status
+      const key = ev.status
       if (!agentStartTimes.current[key]) {
         agentStartTimes.current[key] = Date.now()
       }
@@ -170,13 +172,13 @@ export function AgentTimeline({ studyId }: { studyId?: string | null }) {
   }, [studyId])
 
   const latest = events[events.length - 1]
-  const currentStatus = latest ? latest.data.status : status
+  const currentStatus = latest ? latest.status : status
 
   const agentStatusFor = (key: string): StudyStatus | null => {
     const ev = [...events]
       .reverse()
-      .find((e) => e.data.status.toLowerCase() === key.toLowerCase())
-    return ev ? ev.data.status : null
+      .find((e) => e.status.toLowerCase() === key.toLowerCase())
+    return ev ? ev.status : null
   }
 
   const durationFor = (key: string): string => {
@@ -316,7 +318,7 @@ export function AgentTimeline({ studyId }: { studyId?: string | null }) {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-medium text-slate-200 truncate">
-                      {AGENT_LABELS[ev.data.status.toLowerCase()] ?? ev.data.status}
+                      {AGENT_LABELS[ev.status.toLowerCase()] ?? ev.status}
                     </span>
                     <span className="text-[9px] font-mono text-slate-400">
                       {new Date().toLocaleTimeString([], {
@@ -326,7 +328,7 @@ export function AgentTimeline({ studyId }: { studyId?: string | null }) {
                     </span>
                   </div>
                   <div className="text-slate-400 font-mono text-[9px]">
-                    Study {(ev.data.study_id ?? "").slice(0, 8)} — {ev.data.status}
+                    Study {(ev.study_id ?? "").slice(0, 8)} — {ev.status}
                   </div>
                 </div>
               </div>
