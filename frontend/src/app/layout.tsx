@@ -21,9 +21,9 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" className="min-h-screen overflow-x-hidden bg-background text-foreground">
+    <html lang="en" className="dark min-h-screen overflow-x-hidden bg-canvas text-foreground">
       <body
-        className={`${plusJakarta.variable} ${jetbrainsMono.variable} min-h-screen overflow-x-hidden bg-background text-foreground antialiased`}
+        className={`${plusJakarta.variable} ${jetbrainsMono.variable} min-h-screen overflow-x-hidden bg-canvas text-foreground antialiased`}
       >
         {children}
       </body>

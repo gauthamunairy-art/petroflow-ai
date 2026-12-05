@@ -275,14 +275,7 @@ export function CopilotDrawer({
   })
 
   return (
-    <div
-      className={cn(
-        "fixed inset-y-0 right-0 z-50 flex flex-col w-full md:w-96",
-        "glass border-l border-glass-border shadow-2xl",
-        "transform transition-transform duration-300 ease-in-out",
-        open ? "translate-x-0" : "translate-x-full",
-      )}
-    >
+    <>
       {/* Backdrop */}
       {open && (
         <div
@@ -291,7 +284,15 @@ export function CopilotDrawer({
         />
       )}
 
-      <div className="flex flex-col h-full border-l border-glass-border bg-panel text-foreground">
+      <div
+        className={cn(
+          "fixed inset-y-0 right-0 z-50 flex flex-col w-full md:w-96",
+          "glass border-l border-glass-border shadow-2xl",
+          "transform transition-transform duration-300 ease-in-out",
+          open ? "translate-x-0" : "translate-x-full",
+        )}
+      >
+        <div className="flex flex-col h-full border-l border-glass-border bg-panel text-foreground">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-glass-border bg-panel/80 backdrop-blur-md">
           <div className="flex items-center gap-2">
@@ -521,7 +522,8 @@ export function CopilotDrawer({
             </CardFooter>
           </div>
         </div>
+        </div>
       </div>
-    </div>
+    </>
   )
 }

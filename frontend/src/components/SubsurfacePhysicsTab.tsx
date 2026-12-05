@@ -156,7 +156,7 @@ export function SubsurfacePhysicsTab({ studyId }: SubsurfacePhysicsTabProps) {
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
-    if (!studyId) {
+    if (!studyId || studyId === "spe9" || studyId === "spe1") {
       setStudy(null)
       setLoading(false)
       return
@@ -622,22 +622,23 @@ export function SubsurfacePhysicsTab({ studyId }: SubsurfacePhysicsTabProps) {
           : "border-amber-500/30 bg-amber-500/10 text-amber-400"
 
   return (
-    <Card className="w-full bg-card border border-input shadow">
-      <CardHeader className="pb-2">
-        <div className="flex items-center gap-2">
-          <Activity className="h-4 w-4 text-primary" />
-          <CardTitle className="text-sm font-semibold">
-            Subsurface Physics & Well Engineering
-          </CardTitle>
+    <div className="h-full w-full overflow-y-auto bg-canvas p-3 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2">
+            <Activity className="h-4 w-4 text-accent-cyan" />
+            <h3 className="text-xs font-semibold text-slate-100 uppercase tracking-wider">
+              Subsurface Physics &amp; Well Engineering
+            </h3>
+          </div>
+          <p className="text-[10px] text-slate-400">
+            Buckley-Leverett &bull; Vogel IPR &bull; Arps Hyperbolic DCA &bull; Heterogeneity (VDP / Lorenz)
+          </p>
         </div>
-        <CardDescription className="text-[10px] text-muted-foreground">
-          Tier-1 analytical screening &bull; Buckley-Leverett &bull; Vogel IPR &bull;
-          Arps/PLE DCA &bull; Heterogeneity (VDP / Lorenz)
-        </CardDescription>
-      </CardHeader>
+      </div>
 
       {/* ================= A) TOP ENGINEERING STRIP ================= */}
-      <CardContent className="p-0 pt-3 pb-1">
+      <div>
         {/* Solver tier pill row */}
         <div className="flex items-center gap-3 mb-2 px-1">
           <span
@@ -726,97 +727,91 @@ export function SubsurfacePhysicsTab({ studyId }: SubsurfacePhysicsTabProps) {
             <div className="text-[9px] text-muted-foreground">Lorenz coefficient</div>
           </div>
         </div>
-      </CardContent>
-
-      <Separator className="my-0" />
+      </div>
 
       {/* ================= B) 2x2 DARK ECHARTS GRID ================= */}
-      <CardContent className="p-0">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          {/* 1. Buckley-Leverett Fractional Flow */}
-          <div className="relative flex flex-col h-full min-h-[270px]">
-            <div className="absolute -top-8 left-0 z-10 flex items-center gap-1.5 px-1">
-              <BarChart3 className="h-3 w-3 text-cyan-400" />
-              <span className="text-[10px] font-semibold text-foreground">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        {/* 1. Buckley-Leverett Fractional Flow */}
+        <div className="rounded-lg border border-glass-border bg-panel p-2.5 flex flex-col">
+          <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center gap-1.5">
+              <BarChart3 className="h-3.5 w-3.5 text-cyan-400" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-200">
                 Buckley-Leverett Fractional Flow
               </span>
             </div>
-            <div className="h-[270px] w-full flex items-center justify-center">
-              <ReactECharts
-                option={fractionalOption}
-                style={{ height: CHART_HEIGHT, width: "100%" }}
-              />
-            </div>
             {!btSw && !btFw && (
-              <div className="absolute bottom-1 right-1 z-20 text-[9px] text-muted-foreground bg-black/40 backdrop-blur px-1.5 py-0.5 rounded">
-                reference curve
-              </div>
+              <span className="text-[9px] font-mono text-slate-400">reference</span>
             )}
           </div>
+          <div className="h-[250px] w-full">
+            <ReactECharts
+              option={fractionalOption}
+              style={{ height: "250px", width: "100%" }}
+            />
+          </div>
+        </div>
 
-          {/* 2. Vogel IPR Curve */}
-          <div className="relative flex flex-col h-full min-h-[270px]">
-            <div className="absolute -top-8 left-0 z-10 flex items-center gap-1.5 px-1">
-              <Flame className="h-3 w-3 text-emerald-400" />
-              <span className="text-[10px] font-semibold text-foreground">
-                Vogel IPR per Well
+        {/* 2. Vogel IPR Curve */}
+        <div className="rounded-lg border border-glass-border bg-panel p-2.5 flex flex-col">
+          <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center gap-1.5">
+              <Flame className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-200">
+                Vogel IPR Curve
               </span>
-            </div>
-            <div className="h-[270px] w-full flex items-center justify-center">
-              <ReactECharts
-                option={iprOption}
-                style={{ height: CHART_HEIGHT, width: "100%" }}
-              />
             </div>
             {wells.length === 0 && (
-              <div className="absolute bottom-1 right-1 z-20 text-[9px] text-muted-foreground bg-black/40 backdrop-blur px-1.5 py-0.5 rounded">
-                reference curve
-              </div>
+              <span className="text-[9px] font-mono text-slate-400">reference</span>
             )}
           </div>
-
-          {/* 3. Arps Hyperbolic Decline */}
-          <div className="relative flex flex-col h-full min-h-[270px]">
-            <div className="absolute -top-8 left-0 z-10 flex items-center gap-1.5 px-1">
-              <Activity className="h-3 w-3 text-blue-400" />
-              <span className="text-[10px] font-semibold text-foreground">
-                Arps Hyperbolic Decline
-              </span>
-            </div>
-            <div className="h-[270px] w-full flex items-center justify-center">
-              <ReactECharts
-                option={declineOption}
-                style={{ height: CHART_HEIGHT, width: "100%" }}
-              />
-            </div>
-          </div>
-
-          {/* 4. Tornado Sensitivity */}
-          <div className="relative flex flex-col h-full min-h-[270px]">
-            <div className="absolute -top-8 left-0 z-10 flex items-center gap-1.5 px-1">
-              <Zap className="h-3 w-3 text-amber-400" />
-              <span className="text-[10px] font-semibold text-foreground">
-                Tornado Sensitivity
-              </span>
-            </div>
-            <div className="h-[270px] w-full flex items-center justify-center">
-              <ReactECharts
-                option={tornadoOption}
-                style={{ height: CHART_HEIGHT, width: "100%" }}
-              />
-            </div>
+          <div className="h-[250px] w-full">
+            <ReactECharts
+              option={iprOption}
+              style={{ height: "250px", width: "100%" }}
+            />
           </div>
         </div>
-      </CardContent>
 
-      <CardFooter className="border-t pt-2 px-3">
-        <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-          <span>Renderer: canvas (WebGL-free)</span>
-          <span>
-            {hasData ? "Live study data" : "No study loaded — showing reference curves"}
-          </span>
+        {/* 3. Arps Hyperbolic Decline */}
+        <div className="rounded-lg border border-glass-border bg-panel p-2.5 flex flex-col">
+          <div className="flex items-center gap-1.5 mb-1">
+            <Activity className="h-3.5 w-3.5 text-sky-400" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-200">
+              Arps Hyperbolic Decline
+            </span>
+          </div>
+          <div className="h-[250px] w-full">
+            <ReactECharts
+              option={declineOption}
+              style={{ height: "250px", width: "100%" }}
+            />
+          </div>
         </div>
-      </CardFooter>
-    </Card>
+
+        {/* 4. Tornado Sensitivity */}
+        <div className="rounded-lg border border-glass-border bg-panel p-2.5 flex flex-col">
+          <div className="flex items-center gap-1.5 mb-1">
+            <Zap className="h-3.5 w-3.5 text-amber-400" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-200">
+              Tornado Sensitivity Analysis
+            </span>
+          </div>
+          <div className="h-[250px] w-full">
+            <ReactECharts
+              option={tornadoOption}
+              style={{ height: "250px", width: "100%" }}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 pt-1">
+        <span>Renderer: canvas (WebGL-free)</span>
+        <span>
+          {hasData ? "Live study data" : "Reference analytical curves"}
+        </span>
+      </div>
+    </div>
   )
 }

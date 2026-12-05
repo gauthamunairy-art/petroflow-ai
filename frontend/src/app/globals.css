@@ -3,75 +3,47 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
-    --background: rgb(7 11 18);
-    --foreground: rgb(248 250 252);
+  :root,
+  .dark {
+    --background: 7 11 18;
+    --foreground: 248 250 252;
 
-    --card: rgb(15 22 35);
-    --card-foreground: rgb(248 250 252);
+    --card: 15 22 35;
+    --card-foreground: 248 250 252;
 
-    --popover: rgb(15 22 35);
-    --popover-foreground: rgb(248 250 252);
+    --popover: 15 22 35;
+    --popover-foreground: 248 250 252;
 
-    --primary: rgb(56 189 248);
-    --primary-foreground: rgb(7 11 18);
+    --primary: 56 189 248;
+    --primary-foreground: 7 11 18;
 
-    --secondary: rgb(15 22 35);
-    --secondary-foreground: rgb(248 250 252);
+    --secondary: 15 22 35;
+    --secondary-foreground: 248 250 252;
 
-    --muted: rgb(15 22 35);
-    --muted-foreground: rgb(148 163 184);
+    --muted: 22 32 50;
+    --muted-foreground: 148 163 184;
 
-    --accent: rgb(15 22 35);
-    --accent-foreground: rgb(248 250 252);
+    --accent: 22 32 50;
+    --accent-foreground: 248 250 252;
 
-    --destructive: rgb(244 63 94);
-    --destructive-foreground: rgb(248 250 252);
+    --destructive: 244 63 94;
+    --destructive-foreground: 248 250 252;
 
-    --border: rgb(148 163 184);
-    --input: rgb(148 163 184);
-    --ring: rgb(56 189 248);
+    --border: 148 163 184;
+    --input: 148 163 184;
+    --ring: 56 189 248;
 
     --radius: 0.5rem;
   }
 
-  .dark {
-    --background: rgb(7 11 18);
-    --foreground: rgb(248 250 252);
-
-    --card: rgb(15 22 35);
-    --card-foreground: rgb(248 250 252);
-
-    --popover: rgb(15 22 35);
-    --popover-foreground: rgb(248 250 252);
-
-    --primary: rgb(56 189 248);
-    --primary-foreground: rgb(7 11 18);
-
-    --secondary: rgb(15 22 35);
-    --secondary-foreground: rgb(248 250 252);
-
-    --muted: rgb(15 22 35);
-    --muted-foreground: rgb(148 163 184);
-
-    --accent: rgb(15 22 35);
-    --accent-foreground: rgb(248 250 252);
-
-    --destructive: rgb(244 63 94);
-    --destructive-foreground: rgb(248 250 252);
-
-    --border: rgb(148 163 184);
-    --input: rgb(148 163 184);
-    --ring: rgb(56 189 248);
-  }
-
   * {
-    border-color: var(--border);
+    border-color: rgba(148, 163, 184, 0.14);
   }
 
+  html,
   body {
-    background-color: var(--background);
-    color: var(--foreground);
+    background-color: #070B12;
+    color: #F8FAFC;
     font-family: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
     font-feature-settings: "rlig" 1, "calt" 0;
     font-variant-numeric: tabular-nums;
@@ -85,6 +57,11 @@
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+select option {
+  background-color: #0F1623;
+  color: #F8FAFC;
 }
 
 .text-cyan-500 {

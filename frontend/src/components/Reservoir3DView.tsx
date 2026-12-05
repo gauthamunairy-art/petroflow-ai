@@ -80,18 +80,42 @@ function propertyRange(p: Property): { min: number; max: number; unit: string } 
 const WELLS: Array<{
   label: string
   pos: [number, number, number]
-  color: number
+  color: string
 }> = [
-  { label: "P-1", pos: [-8, 0, 6], color: 0x38bdf8 },
-  { label: "P-2", pos: [4, 0, -6], color: 0x10b981 },
-  { label: "I-1", pos: [10, 0, 2], color: 0xf59e0b },
+  { label: "P-1", pos: [-4, 0, 3], color: "#38BDF8" },
+  { label: "P-2", pos: [3, 0, -4], color: "#10B981" },
+  { label: "I-1", pos: [5, 0, 2], color: "#F59E0B" },
 ]
 
 // Camera preset targets
-const PRESET_TARGETS: Record<string, { position: [number, number, number]; target: [number, number, number] }> = {
-  ISO: { position: [28, 22, 32], target: [0, 0, 0] },
-  Top: { position: [0, 40, 0], target: [0, 0, 0] },
-  "X-Section": { position: [0, 22, 32], target: [0, 0, 0] },
+const PRESET_TARGETS: Record<
+  "ISO" | "Top" | "X-Section",
+  { position: [number, number, number]; target: [number, number, number] }
+> = {
+  ISO: { position: [24, 18, 26], target: [0, 0, 0] },
+  Top: { position: [0, 34, 0.01], target: [0, 0, 0] },
+  "X-Section": { position: [0, 6, 28], target: [0, 0, 0] },
+}
+
+function CameraController({
+  preset,
+  controlsRef,
+}: {
+  preset: "ISO" | "Top" | "X-Section"
+  controlsRef: React.RefObject<OrbitControlsInstance | null>
+}) {
+  const { camera } = useThree()
+  useEffect(() => {
+    const cfg = PRESET_TARGETS[preset]
+    camera.position.set(...cfg.position)
+    if (controlsRef.current) {
+      controlsRef.current.target.set(...cfg.target)
+      controlsRef.current.update()
+    } else {
+      camera.lookAt(...cfg.target)
+    }
+  }, [preset, camera, controlsRef])
+  return null
 }
 
 // Shared geometry/material so they are stable across renders.
@@ -100,9 +124,9 @@ const GRID_GEOMETRY = new THREE.BoxGeometry(
   CELL_SIZE * 0.85,
   CELL_SIZE * 0.85,
 )
-const GRID_MATERIAL = new THREE.MeshPhongMaterial({
-  vertexColors: true,
-  shininess: 30,
+const GRID_MATERIAL = new THREE.MeshStandardMaterial({
+  roughness: 0.45,
+  metalness: 0.1,
 })
 
 function ReservoirGrid({
@@ -216,38 +240,49 @@ function ReservoirGrid({
   )
 }
 
-// Thin cylindrical wellbore trajectories with floating labels.
+// 3D wellbore pipes (P-1, P-2, I-1) with floating labels.
 function WellTrajectories({ visible }: { visible: boolean }) {
   if (!visible) return null
-  const curve = new THREE.CatmullRomCurve3(
-    WELLS.map((w) => new THREE.Vector3(...w.pos)),
-  )
-  const points = curve.getPoints(60)
-  const positions = new Float32Array(points.flatMap((p) => [p.x, p.y, p.z]))
-
   return (
     <group>
-      <line>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" args={[positions, 3]} />
-        </bufferGeometry>
-        <lineBasicMaterial color={0x38bdf8} linewidth={2} />
-      </line>
       {WELLS.map((well) => (
-        <Html
-          key={well.label}
-          className="text-[10px] font-bold font-mono text-primary drop-shadow-black"
-          style={{
-            transform: "translate(-50%, -100%)",
-            whiteSpace: "nowrap",
-            padding: "2px 6px",
-            borderRadius: 4,
-            background: "rgba(7, 11, 18, 0.85)",
-            border: "1px solid rgba(148, 163, 184, 0.14)",
-          }}
-        >
-          {well.label}
-        </Html>
+        <group key={well.label} position={[well.pos[0], 0, well.pos[2]]}>
+          {/* Vertical wellbore pipe penetrating the reservoir */}
+          <mesh position={[0, 1.5, 0]}>
+            <cylinderGeometry args={[0.18, 0.18, 17, 16]} />
+            <meshStandardMaterial
+              color={well.color}
+              emissive={well.color}
+              emissiveIntensity={0.35}
+              roughness={0.3}
+              metalness={0.6}
+            />
+          </mesh>
+          {/* Wellhead collar */}
+          <mesh position={[0, 10, 0]}>
+            <cylinderGeometry args={[0.35, 0.35, 0.4, 16]} />
+            <meshStandardMaterial color={well.color} />
+          </mesh>
+          <Html
+            position={[0, 11.2, 0]}
+            center
+            zIndexRange={[10, 0]}
+            style={{
+              pointerEvents: "none",
+              whiteSpace: "nowrap",
+              padding: "2px 6px",
+              borderRadius: 4,
+              fontSize: "10px",
+              fontWeight: 700,
+              fontFamily: "var(--font-jetbrains-mono), monospace",
+              color: well.color,
+              background: "rgba(7, 11, 18, 0.88)",
+              border: "1px solid rgba(148, 163, 184, 0.22)",
+            }}
+          >
+            {well.label}
+          </Html>
+        </group>
       ))}
     </group>
   )
@@ -283,24 +318,21 @@ export function Reservoir3DView({
 }: {
   studyId?: string | null
 } = {}) {
-  const [property, setProperty] = useState<Property>("Porosity")
-  const [kIndex, setKIndex] = useState(7)
+  const [property, setProperty] = useState<Property>("Water Saturation")
+  const [kIndex, setKIndex] = useState(12)
   const [rotating, setRotating] = useState(true)
   const [cameraPreset, setCameraPreset] = useState<"ISO" | "Top" | "X-Section">(
     "ISO",
   )
-  const [wellTrajectory, setWellTrajectory] = useState(false)
+  const [wellTrajectory, setWellTrajectory] = useState(true)
   const controlsRef = useRef<OrbitControlsInstance | null>(null)
 
-  const emptyState = !studyId
   const { min, max, unit } = propertyRange(property)
 
   return (
-    <div
-      className="relative h-full w-full bg-[#070a10] overflow-hidden"
-    >
+    <div className="relative h-full w-full bg-canvas overflow-hidden">
       <Canvas
-        camera={{ position: [28, 22, 32], fov: 60 }}
+        camera={{ position: [24, 18, 26], fov: 50 }}
         gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true }}
         shadows
         className="absolute inset-0 w-full h-full"
@@ -311,163 +343,136 @@ export function Reservoir3DView({
           enableDamping
           dampingFactor={0.05}
         />
-        <ambientLight intensity={0.5} />
-        <directionalLight position={[10, 20, 10]} intensity={0.8} castShadow />
+        <CameraController preset={cameraPreset} controlsRef={controlsRef} />
+        <ambientLight intensity={0.6} />
+        <directionalLight position={[12, 24, 14]} intensity={0.9} castShadow />
         <ReservoirGrid property={property} kIndex={kIndex} rotating={rotating} />
-        {wellTrajectory && <WellTrajectories visible />}
+        <WellTrajectories visible={wellTrajectory} />
       </Canvas>
 
-      {/* ===== EMPTY STATE OVERLAY ===== */}
-      {emptyState && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center text-muted-foreground">
-          <div className="flex flex-col items-center gap-4">
-            <Box className="h-16 w-16 text-muted-foreground/30" />
-            <h3 className="text-sm font-semibold text-foreground">
-              No field loaded
-            </h3>
-            <p className="text-xs text-muted-foreground text-center max-w-xs">
-              Load the SPE9 demo field to begin 3D reservoir visualization.
-            </p>
+      {/* ===== TOP-LEFT GLASSMORPHIC HUD: property pills + camera presets ===== */}
+      <div className="absolute top-3 left-3 z-20 flex flex-col gap-1.5">
+        <div className="glass rounded-lg px-2.5 py-2 shadow-xl shadow-black/40 w-60">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-300">
+              <SlidersHorizontal className="h-3 w-3 text-accent-cyan" />
+              3D Corner-Point Grid
+            </span>
+            <span className="text-[9px] font-mono text-emerald-400">
+              {studyId ? studyId.toUpperCase().slice(0, 8) : "SPE9 PREVIEW"}
+            </span>
           </div>
-        </div>
-      )}
-
-      {/* ===== TOP-LEFT HUD: property pills + camera presets ===== */}
-      <div className="absolute top-4 left-4 z-20 flex flex-col gap-2">
-        <div
-          className={cn(
-            "flex flex-col gap-1.5 rounded-lg border border-input bg-background/70 backdrop-blur-md px-3 py-2 shadow-xl shadow-black/40",
-          )}
-        >
-          <CardHeader className="p-0 mb-1">
-            <CardTitle className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-              <SlidersHorizontal className="h-3 w-3" />
-              Reservoir HUD
-            </CardTitle>
-          </CardHeader>
-          <div className="grid grid-cols-2 gap-1.5">
-            {["Porosity", "Permeability", "Water Saturation", "Pressure"].map(
+          <div className="grid grid-cols-2 gap-1">
+            {(["Water Saturation", "Pressure", "Permeability", "Porosity"] as Property[]).map(
               (p) => (
-                <Button
+                <button
                   key={p}
-                  size="sm"
-                  variant={property === p ? "default" : "outline"}
-                  onClick={() => setProperty(p as Property)}
-                  className="text-[10px] px-2 py-1"
+                  type="button"
+                  onClick={() => setProperty(p)}
+                  className={cn(
+                    "text-[10px] px-2 py-1 rounded font-medium transition-colors text-left truncate border",
+                    property === p
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "bg-panel/70 text-slate-300 border-glass-border hover:bg-accent",
+                  )}
                 >
-                  {p}
-                </Button>
+                  {p === "Water Saturation" ? "Water Sat (Sw)" : p}
+                </button>
               ),
             )}
-            <Button
-              size="sm"
-              variant={wellTrajectory ? "default" : "outline"}
-              onClick={() => setWellTrajectory(!wellTrajectory)}
-              className="text-[10px] px-2 py-1 col-span-2 flex items-center justify-center gap-1"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Well Trajectory
-            </Button>
           </div>
-          <div className="border-t border-input/50 mt-1.5 pt-1">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[10px] font-mono text-muted-foreground">
-                Camera
-              </span>
-              <div className="flex gap-0.5">
-                {["ISO", "Top", "X-Section"].map((preset) => (
-                  <Button
-                    key={preset}
-                    size="sm"
-                    variant={cameraPreset === preset ? "default" : "outline"}
-                    onClick={() => setCameraPreset(preset as any)}
-                    className="text-[10px] px-1.5 py-1 min-w-[auto]"
-                  >
-                    {preset}
-                  </Button>
-                ))}
-              </div>
+          <div className="flex items-center justify-between gap-1 mt-1.5 pt-1.5 border-t border-glass-border">
+            <button
+              type="button"
+              onClick={() => setWellTrajectory((v) => !v)}
+              className={cn(
+                "text-[10px] px-2 py-0.5 rounded font-mono flex items-center gap-1 border transition-colors",
+                wellTrajectory
+                  ? "bg-sky-500/15 text-sky-300 border-sky-400/30"
+                  : "bg-panel/60 text-slate-400 border-glass-border",
+              )}
+            >
+              <RotateCcw className="h-2.5 w-2.5" />
+              Wells
+            </button>
+            <div className="flex gap-0.5">
+              {(["ISO", "Top", "X-Section"] as const).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setCameraPreset(preset)}
+                  className={cn(
+                    "text-[10px] px-1.5 py-0.5 rounded font-mono border transition-colors",
+                    cameraPreset === preset
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "bg-panel/60 text-slate-300 border-glass-border hover:bg-accent",
+                  )}
+                >
+                  {preset}
+                </button>
+              ))}
             </div>
           </div>
         </div>
       </div>
 
-      {/* ===== BOTTOM HUD: play/pause timestep scrubber + K-layer slider ===== */}
-      <div className="absolute bottom-4 left-4 right-4 z-20 flex flex-col gap-2">
-        <div
-          className={cn(
-            "flex flex-col gap-1.5 rounded-lg border border-input bg-background/70 backdrop-blur-md px-3 py-2 shadow-xl shadow-black/40",
-          )}
-        >
-          <CardHeader className="p-0 mb-1">
-            <CardTitle className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-              <CameraIcon className="h-3 w-3" />
-              Timestep & K-Layer
-            </CardTitle>
-          </CardHeader>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setRotating(!rotating)}
-              className="h-8 w-8"
-            >
-              {rotating ? <PauseIcon className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-            </Button>
-            <div className="flex-1">
-              <div className="flex items-center gap-1 text-[10px] text-muted-foreground mb-1">
-                <span>Timestep</span>
-                <span className="font-mono text-xs text-foreground">
-                  {kIndex + 1} / {DIM}
-                </span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max={DIM - 1}
-                value={kIndex}
-                onChange={(e) => setKIndex(Number(e.target.value))}
-                className="w-full h-1.5 bg-primary/20 rounded-lg appearance-none cursor-pointer accent-primary"
-              />
-            </div>
+      {/* ===== BOTTOM HUD: compact play/pause timestep scrubber + K-layer slice ===== */}
+      <div className="absolute bottom-3 left-3 right-16 z-20">
+        <div className="glass rounded-lg px-3 py-1.5 shadow-xl shadow-black/40 flex items-center gap-3">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setRotating((r) => !r)}
+            aria-label={rotating ? "Pause rotation" : "Play rotation"}
+            className="h-7 w-7 p-0 text-slate-200 hover:bg-accent shrink-0"
+          >
+            {rotating ? <PauseIcon className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <CameraIcon className="h-3 w-3 text-accent-cyan" />
+            <span className="text-[10px] font-mono text-slate-300">K-Layer</span>
+            <span className="text-[11px] font-mono font-semibold text-accent-cyan tabular-nums">
+              {kIndex + 1}/{DIM}
+            </span>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <label className="text-[10px] font-medium text-muted-foreground w-20">
-                K-layer slice
-              </label>
-              <span className="font-mono text-xs text-primary">K {kIndex}</span>
-            </div>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Droplets className="h-3 w-3" />
-              <span className="font-mono">
-                {DIM * DIM * (kIndex + 1)}
-              </span>
-              <Flame className="h-3 w-3" />
-              <span>{property}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ===== RIGHT HUD: vertical colorbar legend ===== */}
-      <div className="absolute top-4 right-4 z-20 flex flex-col items-end gap-1">
-        <div className="flex flex-col items-end gap-1">
-          <span className="text-[10px] font-bold text-muted-foreground">
-            {unit.toUpperCase()}
-          </span>
-          <div
-            className="w-2 h-24 bg-gradient-to-b from-cyan-400 via-emerald-400 to-amber-400 rounded-sm border border-white/10 shadow-inner"
+          <input
+            type="range"
+            min="0"
+            max={DIM - 1}
+            value={kIndex}
+            onChange={(e) => setKIndex(Number(e.target.value))}
+            aria-label="K-layer slice"
+            className="flex-1 h-1.5 bg-slate-700/70 rounded-lg appearance-none cursor-pointer accent-sky-400"
           />
-          <span className="text-[10px] font-mono text-primary">
+          <div className="hidden sm:flex items-center gap-2 text-[10px] font-mono text-slate-400 shrink-0 tabular-nums">
+            <Droplets className="h-3 w-3 text-accent-cyan" />
+            <span>{DIM * DIM * (kIndex + 1)} cells</span>
+            <span className="text-slate-600">•</span>
+            <Flame className="h-3 w-3 text-amber-400" />
+            <span>{property}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* ===== RIGHT HUD: vertical Viridis colorbar legend ===== */}
+      <div className="absolute top-3 right-3 bottom-3 z-20 flex flex-col items-end justify-center gap-1 pointer-events-none">
+        <div className="glass rounded-lg px-2 py-2.5 flex flex-col items-center gap-1.5">
+          <span className="text-[9px] font-mono font-bold text-slate-300 uppercase">
+            {unit}
+          </span>
+          <span className="text-[9px] font-mono text-slate-200 tabular-nums">
             {max.toLocaleString()}
           </span>
-          <span className="text-[10px] font-mono text-muted-foreground">
+          <div
+            className="w-2.5 h-32 rounded-sm border border-white/15"
+            style={{
+              background:
+                "linear-gradient(to bottom, #fde725, #5ec962, #21918c, #3b528b, #440154)",
+            }}
+          />
+          <span className="text-[9px] font-mono text-slate-400 tabular-nums">
             {min.toLocaleString()}
           </span>
-        </div>
-        <div className="flex items-end gap-1 px-1">
-          <span className="text-[9px] text-muted-foreground">min ↔ max</span>
         </div>
       </div>
     </div>

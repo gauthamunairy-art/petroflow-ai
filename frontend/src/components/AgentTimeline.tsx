@@ -72,20 +72,20 @@ const AGENT_LABELS: Record<string, string> = Object.fromEntries(
 )
 
 const STATUS_COLOR: Record<StudyStatus, string> = {
-  INTAKE: "bg-muted text-muted-foreground",
-  AUDIT: "bg-primary/10 text-primary border border-primary/20",
-  AWAITING_GAPS: "bg-amber/10 text-amber-700 border border-amber/20",
-  SUBSURFACE_SCREENING: "bg-cyan/10 text-cyan-700 border border-cyan/20",
-  SUBSURFACE_COMPLETE: "bg-emerald/10 text-emerald-700 border border-emerald/20",
-  WELL_PLANNING: "bg-indigo/10 text-indigo-700 border border-indigo/20",
-  WELL_PLAN_COMPLETE: "bg-emerald/10 text-emerald-700 border border-emerald/20",
-  DOE_SAMPLING: "bg-blue/10 text-blue-700 border border-blue/20",
-  SURROGATE_TRAINING: "bg-purple/10 text-purple-700 border border-purple/20",
-  OPTIMIZATION: "bg-indigo/10 text-indigo-700 border border-indigo/20",
-  PHYSICS_VALIDATION: "bg-cyan/10 text-cyan-700 border border-cyan/20",
-  REPORTING: "bg-orange/10 text-orange-700 border border-orange/20",
-  COMPLETED: "bg-emerald/10 text-emerald-700 border border-emerald/20",
-  FAILED: "bg-destructive/10 text-destructive border border-destructive/20",
+  INTAKE: "bg-slate-500/10 text-slate-300 border-slate-500/20",
+  AUDIT: "bg-sky-500/10 text-sky-400 border-sky-500/20",
+  AWAITING_GAPS: "bg-amber-500/10 text-amber-400 border-amber-500/20",
+  SUBSURFACE_SCREENING: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
+  SUBSURFACE_COMPLETE: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
+  WELL_PLANNING: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20",
+  WELL_PLAN_COMPLETE: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
+  DOE_SAMPLING: "bg-blue-500/10 text-blue-400 border-blue-500/20",
+  SURROGATE_TRAINING: "bg-purple-500/10 text-purple-400 border-purple-500/20",
+  OPTIMIZATION: "bg-indigo-500/10 text-indigo-400 border-indigo-500/20",
+  PHYSICS_VALIDATION: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
+  REPORTING: "bg-amber-500/10 text-amber-400 border-amber-500/20",
+  COMPLETED: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
+  FAILED: "bg-rose-500/10 text-rose-400 border-rose-500/20",
 }
 
 export function AgentTimeline({ studyId }: { studyId?: string | null }) {
@@ -100,7 +100,7 @@ export function AgentTimeline({ studyId }: { studyId?: string | null }) {
   const agentStartTimes = useRef<Record<string, number>>({})
 
   const connect = useCallback(() => {
-    if (!studyId) return
+    if (!studyId || studyId === "spe9" || studyId === "spe1") return
     if (esRef.current) {
       esRef.current()
       esRef.current = null
@@ -142,7 +142,7 @@ export function AgentTimeline({ studyId }: { studyId?: string | null }) {
   // HTTP polling fallback for status updates
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   useEffect(() => {
-    if (!studyId) return
+    if (!studyId || studyId === "spe9" || studyId === "spe1") return
     pollTimerRef.current = setInterval(async () => {
       try {
         const data = await getStudy(studyId)
@@ -197,116 +197,106 @@ export function AgentTimeline({ studyId }: { studyId?: string | null }) {
   }
 
   return (
-    <Card className="w-full max-w-3xl bg-card border border-input shadow">
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="flex items-center gap-2">
-          <Activity className="h-5 w-5" />
-          Multi-Agent Pipeline
+    <Card className="w-full bg-canvas/60 border border-glass-border shadow-none">
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 p-3 pb-2">
+        <CardTitle className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+          <Activity className="h-3.5 w-3.5 text-accent-cyan" />
+          AI Agent Pipeline
         </CardTitle>
-        <div className="flex items-center gap-2 px-2.5 py-1 rounded-md border text-xs font-medium">
+        <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-glass-border bg-panel text-[10px] font-mono">
           <div
-            className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-500 animate-pulse" : "bg-muted"}`}
+            className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-400 animate-pulse" : "bg-slate-500"}`}
           />
-          <span className={cn("text-xs font-semibold", connected ? "text-emerald-600" : "text-muted-foreground")}>
-            {connected ? "Live SSE" : "Disconnected"}
+          <span className={cn("text-[10px] font-medium", connected ? "text-emerald-400" : "text-slate-400")}>
+            {connected ? "Live SSE" : "Standby"}
           </span>
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-2">
-        {/* RPM meter row */}
-        <div className="flex items-center gap-3 border-b pb-2">
-          <div className="flex items-center gap-2 text-xs">
-            <BarChart className="h-3.5 w-3.5" />
-            <span className="font-medium">NIM RPM headroom</span>
-          </div>
-          <div className="flex-1 h-2 bg-muted rounded-full overflow-hidden">
-            <div
-              className="h-full bg-primary transition-all duration-500"
-              style={{
-                width: rpmHeadroom
-                  ? Math.min((rpmHeadroom / 40) * 100, 100)
-                  : 0,
-              }}
-            />
-          </div>
-          <span className="text-xs font-mono font-medium w-16 text-right">
-            {rpmHeadroom !== null ? `${rpmHeadroom}/40 RPM` : "–/40 RPM"}
-          </span>
-        </div>
-
+      <CardContent className="p-3 pt-0 space-y-2.5">
         {/* Status pill */}
         {currentStatus && (
-          <div className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${STATUS_COLOR[currentStatus]}`}>
+          <div className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md border ${STATUS_COLOR[currentStatus]}`}>
             <Bot className="h-3.5 w-3.5 shrink-0" />
-            <span className="text-xs font-semibold uppercase tracking-wider">
+            <span className="text-[10px] font-mono font-semibold uppercase tracking-wider">
               {currentStatus.replace(/_/g, " ")}
             </span>
           </div>
         )}
 
-        {/* Compact vertical stepper */}
-        <div className="relative space-y-0">
-          <div className="absolute left-3 top-4 bottom-0 w-px bg-muted/50" />
-          {AGENTS.map((agent) => {
+        {/* Compact 6-step vertical stepper */}
+        <div className="relative space-y-1">
+          {AGENTS.map((agent, idx) => {
             const agentStatus = agentStatusFor(agent.key)
             const isOpen = openLogs.has(agent.key)
+            const isDemoDone = (studyId === "spe9" || studyId === "spe1") && !agentStatus
             const colorClass = agentStatus
               ? STATUS_COLOR[agentStatus as StudyStatus]
-              : "bg-muted text-muted-foreground"
-            const iconDone = agentStatus === "COMPLETED"
-            const Icon = agent.icon
+              : isDemoDone
+              ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+              : "bg-slate-500/10 text-slate-400 border border-slate-500/20"
+            const iconDone = agentStatus === "COMPLETED" || isDemoDone
             return (
               <div
                 key={agent.key}
-                className="relative group flex items-start gap-3 px-3 py-2"
+                className="relative flex flex-col gap-1 px-1.5 py-1.5 rounded-md hover:bg-panel/60 transition-colors"
               >
-                {/* Connector line above/below */}
-                <div className="absolute left-4 top-8 bottom-0 w-px bg-muted/30 hidden sm:block" />
-                {/* Status icon */}
-                <div className="relative z-10 flex shrink-0 items-center justify-center h-7 w-7 rounded-full bg-card border border-input">
-                  {iconDone ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                  ) : (
-                    <Icon className="h-3.5 w-3.5" aria-label={agent.label} />
-                  )}
-                </div>
-                <div className="flex-1 min-w-0 space-y-0.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-foreground truncate">
+                <div className="flex items-center gap-2.5">
+                  {/* Step number / status circle */}
+                  <div
+                    className={cn(
+                      "relative z-10 flex shrink-0 items-center justify-center h-6 w-6 rounded-full border text-[10px] font-mono font-bold",
+                      iconDone
+                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
+                        : "bg-panel border-glass-border text-slate-300",
+                    )}
+                  >
+                    {iconDone ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <span>{idx + 1}</span>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-medium text-slate-200 truncate">
                         {agent.label}
                       </span>
                       <span
                         className={cn(
-                          "px-2 py-0.5 rounded text-[10px] font-bold",
+                          "px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold shrink-0",
                           colorClass,
                         )}
                       >
-                        {agentStatus ? agentStatus.replace(/_/g, " ") : "Idle"}
+                        {agentStatus
+                          ? agentStatus.replace(/_/g, " ")
+                          : isDemoDone
+                          ? "Ready"
+                          : "Idle"}
                       </span>
                     </div>
-                    <span className="text-[10px] font-mono text-muted-foreground">
-                      {durationFor(agent.key)}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => toggleLogs(agent.key)}
-                      className="text-[10px] font-medium text-primary hover:underline"
-                    >
-                      {isOpen ? "Hide log" : "Show log"}
-                    </button>
-                    <Terminal className="h-3 w-3 text-muted-foreground shrink-0" />
+                    <div className="flex items-center justify-between mt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleLogs(agent.key)}
+                        className="text-[10px] font-mono text-accent-cyan/80 hover:text-accent-cyan hover:underline flex items-center gap-1"
+                      >
+                        <Terminal className="h-2.5 w-2.5" />
+                        {isOpen ? "Hide log" : "Show log"}
+                      </button>
+                      <span className="text-[10px] font-mono text-slate-500 tabular-nums">
+                        {durationFor(agent.key)}
+                      </span>
+                    </div>
                   </div>
                 </div>
                 {isOpen && (
-                  <div className="flex-1 mt-1 pl-10">
-                    <div className="rounded-md border border-muted/50 bg-muted/40 p-2 text-[10px] font-mono text-muted-foreground">
-                      {agentStatus
-                        ? `last event: ${agentStatus.replace(/_/g, " ")}`
-                        : "no events yet"}
-                    </div>
+                  <div className="ml-8 rounded border border-glass-border bg-panel p-1.5 text-[10px] font-mono text-slate-400">
+                    {agentStatus
+                      ? `last event: ${agentStatus.replace(/_/g, " ")}`
+                      : isDemoDone
+                      ? "demo telemetry ready"
+                      : "no events yet"}
                   </div>
                 )}
               </div>
@@ -315,59 +305,50 @@ export function AgentTimeline({ studyId }: { studyId?: string | null }) {
         </div>
 
         {/* Event list (compact) */}
-        <div className="space-y-1 max-h-[220px] overflow-y-auto pr-2 pt-1">
-          {events.length === 0 ? (
-            <div className="text-xs text-muted-foreground text-center py-3">
-              Waiting for agent telemetry…
-            </div>
-          ) : (
-            events.slice().reverse().map((ev, idx) => (
+        {events.length > 0 && (
+          <div className="space-y-1 max-h-[140px] overflow-y-auto pr-1 pt-1 border-t border-glass-border">
+            {events.slice().reverse().map((ev, idx) => (
               <div
                 key={idx}
-                className="flex items-start gap-1.5 px-2 py-1 rounded-lg border border-muted/50 text-[10px]"
+                className="flex items-start gap-1.5 px-2 py-1 rounded border border-glass-border bg-panel/50 text-[10px]"
               >
-                <div className="h-5 w-5 shrink-0 rounded-full bg-muted flex items-center justify-center text-[9px] font-bold">
-                  {ev.data.status.charAt(0)}
-                </div>
-                <div className="flex-1 space-y-0">
-                  <div className="flex items-center gap-1">
-                    <span className="font-medium text-xs">
-                      {AGENT_LABELS[ev.data.status.toLowerCase()] ??
-                        ev.data.status}
+                <Clock className="h-3 w-3 text-accent-cyan shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-medium text-slate-200 truncate">
+                      {AGENT_LABELS[ev.data.status.toLowerCase()] ?? ev.data.status}
                     </span>
-                    <Clock className="h-2.5 w-2.5 text-muted-foreground" />
-                    <span className="text-[9px] text-muted-foreground">
+                    <span className="text-[9px] font-mono text-slate-400">
                       {new Date().toLocaleTimeString([], {
                         hour: "2-digit",
                         minute: "2-digit",
                       })}
                     </span>
                   </div>
-                  <div className="text-muted-foreground text-xs">
-                    Study {(ev.data.study_id ?? "").slice(0, 8)} —
-                    {ev.data.status}
+                  <div className="text-slate-400 font-mono text-[9px]">
+                    Study {(ev.data.study_id ?? "").slice(0, 8)} — {ev.data.status}
                   </div>
                 </div>
               </div>
-            ))
-          )}
-        </div>
+            ))}
+          </div>
+        )}
       </CardContent>
 
-      <CardFooter className="pt-2">
+      <CardFooter className="p-3 pt-0 flex flex-col items-stretch gap-1.5">
         {!studyId ? (
-          <Button variant="outline" size="sm" disabled>
-            <Play className="h-3 w-3 mr-2" />
+          <Button variant="outline" size="sm" disabled className="w-full h-7 text-xs border-glass-border">
+            <Play className="h-3 w-3 mr-1.5" />
             Start a study to stream telemetry
           </Button>
         ) : (
-          <Button variant="outline" size="sm" onClick={() => connect()}>
-            <Zap className="h-3 w-3 mr-2" />
-            Reconnect
+          <Button variant="outline" size="sm" onClick={() => connect()} className="w-full h-7 text-xs border-glass-border bg-panel hover:bg-accent">
+            <Zap className="h-3 w-3 mr-1.5 text-accent-cyan" />
+            Reconnect Telemetry
           </Button>
         )}
         {error && (
-          <div className="text-xs text-destructive flex items-center gap-1">
+          <div className="text-xs text-rose-400 flex items-center gap-1">
             <AlertTriangle className="h-3 w-3" />
             {error}
           </div>

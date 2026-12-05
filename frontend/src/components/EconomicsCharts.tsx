@@ -135,6 +135,62 @@ const KPI_CARDS: KPICard[] = [
   },
 ] as const
 
+const DEMO_OPTIMIZATION: Record<string, OptimizationResult> = {
+  spe9: {
+    study_name: "SPE9 Field Demo",
+    n_trials: 40,
+    best_parameters: { bhp_prod: 1850, inj_rate: 4200, oil_price: 72 },
+    best_npv: 14.8,
+    best_recovery_factor: 42.5,
+    p10_npv: 12.1,
+    p50_npv: 14.8,
+    p90_npv: 17.4,
+    trials: Array.from({ length: 30 }, (_, i) => ({
+      trial_id: i + 1,
+      parameters: { bhp_prod: 1600 + i * 25 },
+      npv: Number((10.5 + 4.3 * (1 - Math.exp(-i / 10)) + Math.sin(i * 1.7) * 0.6).toFixed(2)),
+      recovery_factor: Number((36 + 6.5 * (1 - Math.exp(-i / 12))).toFixed(1)),
+      water_cut: Number((0.18 + 0.008 * i).toFixed(2)),
+      avg_bhp: 2450,
+      constraints_ok: true,
+    })),
+    tornado: [
+      { category: "Oil Price ($/bbl)", low: -3.2, high: 3.8 },
+      { category: "Permeability (mD)", low: -2.4, high: 2.9 },
+      { category: "Water Inj Rate", low: -1.6, high: 1.9 },
+      { category: "Producer BHP", low: -1.1, high: 1.4 },
+      { category: "Skin Factor", low: -0.8, high: 0.7 },
+    ] as unknown as Record<string, number>[],
+    top3: [],
+  },
+  spe1: {
+    study_name: "SPE1 Gas Injection",
+    n_trials: 32,
+    best_parameters: { bhp_prod: 2100, gas_inj: 10000 },
+    best_npv: 11.4,
+    best_recovery_factor: 38.2,
+    p10_npv: 9.2,
+    p50_npv: 11.4,
+    p90_npv: 13.6,
+    trials: Array.from({ length: 24 }, (_, i) => ({
+      trial_id: i + 1,
+      parameters: { bhp_prod: 1800 + i * 20 },
+      npv: Number((8.2 + 3.2 * (1 - Math.exp(-i / 9)) + Math.cos(i * 1.4) * 0.45).toFixed(2)),
+      recovery_factor: Number((32 + 6.2 * (1 - Math.exp(-i / 10))).toFixed(1)),
+      water_cut: Number((0.12 + 0.005 * i).toFixed(2)),
+      avg_bhp: 2700,
+      constraints_ok: true,
+    })),
+    tornado: [
+      { category: "Gas Inj Rate", low: -2.6, high: 3.1 },
+      { category: "Oil Price ($/bbl)", low: -2.2, high: 2.5 },
+      { category: "Permeability (mD)", low: -1.5, high: 1.8 },
+      { category: "Producer BHP", low: -0.9, high: 1.1 },
+    ] as unknown as Record<string, number>[],
+    top3: [],
+  },
+}
+
 export function EconomicsCharts({
   studyId,
 }: {
@@ -146,6 +202,10 @@ export function EconomicsCharts({
   useEffect(() => {
     if (!studyId) {
       setStudy(null)
+      return
+    }
+    if (DEMO_OPTIMIZATION[studyId]) {
+      setStudy(DEMO_OPTIMIZATION[studyId])
       return
     }
     let cancelled = false
@@ -186,17 +246,16 @@ export function EconomicsCharts({
     return { periods, p10: fanP10, p50: fanP50, p90: fanP90 }
   }, [result])
 
-  // Mock production curves (display-only overlay); NPV fan is the real data.
+  // Deterministic production curves (display-only overlay); NPV fan is the real data.
   const displayPeriods = Array.from({ length: 24 }, (_, i) => `M${i + 1}`)
   const prodOil = displayPeriods.map(
-    (_, i) => 1200 * Math.exp(-i / 12) + Math.random() * 40,
+    (_, i) => 1200 * Math.exp(-i / 12) + Math.sin(i * 0.9) * 20,
   )
   const prodWater = displayPeriods.map(
-    (_, i) =>
-      100 + 900 * (1 - Math.exp(-i / 10)) + Math.random() * 20,
+    (_, i) => 100 + 900 * (1 - Math.exp(-i / 10)) + Math.cos(i * 0.7) * 12,
   )
   const bhp = displayPeriods.map(
-    (_, i) => 2500 + 400 * Math.sin(i / 4) + Math.random() * 30,
+    (_, i) => 2500 + 400 * Math.sin(i / 4) + Math.cos(i) * 15,
   )
 
   // Tornado sensitivity bars from real tornado data when available.
@@ -491,39 +550,33 @@ export function EconomicsCharts({
     switch (activeTab) {
       case "fan":
         return (
-          <div className="h-[260px] w-full">
-            <ReactECharts
-              option={fanOption}
-              style={{ height: "100%", width: "100%" }}
-            />
-          </div>
+          <ReactECharts
+            option={fanOption}
+            style={{ height: "100%", width: "100%" }}
+          />
         )
       case "convergence":
         return (
-          <div className="h-[260px] w-full">
-            <ReactECharts
-              option={convergenceOption}
-              style={{ height: "100%", width: "100%" }}
-            />
-          </div>
+          <ReactECharts
+            option={convergenceOption}
+            style={{ height: "100%", width: "100%" }}
+          />
         )
       case "tornado":
         return (
-          <div className="h-[260px] w-full">
-            <ReactECharts
-              option={tornadoOption}
-              style={{ height: "100%", width: "100%" }}
-            />
-          </div>
+          <ReactECharts
+            option={tornadoOption}
+            style={{ height: "100%", width: "100%" }}
+          />
         )
     }
   }
 
   return (
-    <Card className="w-full bg-card border border-input shadow">
+    <div className="h-full w-full flex flex-col overflow-hidden bg-panel/40">
       {/* 4-Card KPI Strip */}
-      <CardContent className="p-3 border-b border-input">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="px-3 py-2 border-b border-glass-border shrink-0">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           {KPI_CARDS.map((card, i) => {
             let value: string
             if (card.title === "P10 / P50 / P90 NPV") {
@@ -534,28 +587,25 @@ export function EconomicsCharts({
             return (
               <div
                 key={i}
-                className={cn(
-                  "rounded-lg border border-input/50 bg-background/40 p-3 shadow-sm",
-                  card.deltaPositive ? "border-primary/20" : "",
-                )}
+                className="rounded-lg border border-glass-border bg-canvas/70 px-3 py-2"
               >
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between mb-0.5">
                   <div className="flex items-center gap-1.5">
-                    <card.icon className="h-3.5 w-3.5 text-primary" />
-                    <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                    <card.icon className="h-3 w-3 text-accent-cyan" />
+                    <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
                       {card.title}
                     </span>
                   </div>
-                  <span className="text-[10px] font-mono text-muted-foreground">
+                  <span className="text-[9px] font-mono text-slate-500">
                     {card.sub}
                   </span>
                 </div>
-                <div className="flex items-baseline gap-1">
-                  <span className="text-lg font-bold text-foreground font-mono">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-base font-bold text-slate-100 font-mono tabular-nums truncate">
                     {value}
                   </span>
                   {card.delta && (
-                    <span className="text-xs font-mono text-emerald-500">
+                    <span className="text-[10px] font-mono text-emerald-400 tabular-nums shrink-0">
                       {card.delta}
                     </span>
                   )}
@@ -564,20 +614,20 @@ export function EconomicsCharts({
             )
           })}
         </div>
-      </CardContent>
+      </div>
 
       {/* Tabbed panels */}
-      <CardContent className="p-0">
-        <div className="flex gap-1 px-3 py-1.5 border-b border-input bg-muted/50">
+      <div className="flex items-center justify-between gap-2 px-3 py-1 border-b border-glass-border bg-panel/60 shrink-0">
+        <div className="flex gap-1">
           {TABS.map((tab) => (
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
               className={cn(
-                "flex items-center gap-1 px-3 py-1 rounded-md text-xs font-medium transition-colors",
+                "flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition-colors",
                 activeTab === tab.key
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                  ? "bg-primary/15 text-accent-cyan border border-sky-400/30"
+                  : "text-slate-400 hover:bg-accent hover:text-slate-200",
               )}
             >
               <tab.icon className="h-3 w-3" />
@@ -585,22 +635,14 @@ export function EconomicsCharts({
             </button>
           ))}
         </div>
+        <span className="text-[10px] font-mono text-slate-500 hidden sm:inline">
+          ECharts Canvas • {result ? result.study_name : "No field loaded"}
+        </span>
+      </div>
 
-        <div className="h-[280px] overflow-hidden relative">
-          {renderPanel()}
-        </div>
-
-        <CardFooter className="border-t pt-2 px-3">
-          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-            <span>Renderer: canvas (WebGL-free, large-data safe)</span>
-            <span>
-              Data source:{result
-                ? "study optimization_result (live)"
-                : "— (no field loaded)"}
-            </span>
-          </div>
-        </CardFooter>
-      </CardContent>
-    </Card>
+      <div className="flex-1 min-h-0 w-full px-2 py-1 overflow-hidden">
+        {renderPanel()}
+      </div>
+    </div>
   )
 }

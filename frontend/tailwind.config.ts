@@ -15,8 +15,8 @@ module.exports = {
     },
     extend: {
       colors: {
-        border: "rgb(var(--border) / <alpha-value>)",
-        input: "rgb(var(--input) / <alpha-value>)",
+        border: "rgba(148, 163, 184, 0.14)",
+        input: "rgba(148, 163, 184, 0.18)",
         ring: "rgb(var(--ring) / <alpha-value>)",
         background: "rgb(var(--background) / <alpha-value>)",
         foreground: "rgb(var(--foreground) / <alpha-value>)",

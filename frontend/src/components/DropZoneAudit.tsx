@@ -66,6 +66,7 @@ export function DropZoneAudit({
   const [dragActive, setDragActive] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const gapFileInputRef = useRef<HTMLInputElement>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const clearPoll = useCallback(() => {
@@ -405,7 +406,7 @@ export function DropZoneAudit({
                     type="file"
                     multiple
                     className="hidden"
-                    ref={fileInputRef}
+                    ref={gapFileInputRef}
                     onChange={(e) => {
                       if (e.target.files) setGapFiles(Array.from(e.target.files))
                     }}
@@ -413,7 +414,7 @@ export function DropZoneAudit({
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => gapFileInputRef.current?.click()}
                     disabled={uploading}
                     className="w-auto text-[10px] px-2"
                   >
