@@ -241,8 +241,10 @@ function ReservoirGrid({
 }
 
 // 3D wellbore pipes (P-1, P-2, I-1) with floating labels.
+// NOTE: never conditionally unmount <Html> (drei renders it as a React portal);
+// React 19 concurrent rendering rejects synchronously unmounting a root mid-render.
+// Always keep Html in the tree and toggle visibility via CSS `display` instead.
 function WellTrajectories({ visible }: { visible: boolean }) {
-  if (!visible) return null
   return (
     <group>
       {WELLS.map((well) => (
@@ -278,6 +280,7 @@ function WellTrajectories({ visible }: { visible: boolean }) {
               color: well.color,
               background: "rgba(7, 11, 18, 0.88)",
               border: "1px solid rgba(148, 163, 184, 0.22)",
+              display: visible ? undefined : "none",
             }}
           >
             {well.label}
