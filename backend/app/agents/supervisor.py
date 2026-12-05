@@ -73,6 +73,7 @@ class Supervisor:
             {
                 "awaiting_gaps": END,
                 "parallel": "parallel_branches",
+                "end": END,
             },
         )
 
@@ -203,9 +204,9 @@ class Supervisor:
         if st.status == StudyStatus.AWAITING_GAPS:
             return "awaiting_gaps"
         if st.status in (StudyStatus.AUDIT, StudyStatus.DOE_SAMPLING):
-            # Run all 3 branches concurrently inside parallel_branches node.
             return "parallel"
-        return END
+        # Terminal states (FAILED, BLOCKED, COMPLETED, CANCELLED) — route to "end".
+        return "end"
 
     @staticmethod
     def _route_after_critic(state: dict) -> str:

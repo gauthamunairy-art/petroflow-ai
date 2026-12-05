@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     MAX_UPLOAD_FILES: int = Field(default=2000, ge=1)
     MAX_COMPRESSION_RATIO: int = Field(default=100, ge=1)
 
+    # "synthetic_dev" runs agents without real OPM Flow / NIM calls.
+    # Any other value requires real backend services.
+    SIMULATION_MODE: str = "synthetic_dev"
+
     HOST: str = "0.0.0.0"
     PORT: int = 8000
     DEBUG: bool = False
