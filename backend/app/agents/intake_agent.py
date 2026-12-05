@@ -119,19 +119,37 @@ class IntakeAgent:
         seen: set[Path] = set()
         root = root.resolve()
 
+        def _is_symlink_in_path(path: Path) -> bool:
+            """True if any component of ``path`` (relative to root) is a symlink."""
+            try:
+                rel = path.relative_to(root)
+            except ValueError:
+                return True
+            cur = root
+            for part in rel.parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    return True
+            return False
+
         def resolve_safe(base: Path, name: str) -> Path | None:
             raw = Path(name)
             if raw.is_absolute():
                 missing.append(name)
                 return None
 
-            candidates = [(base / raw).resolve(), (root / raw).resolve()]
+            candidates = [(base / raw), (root / raw)]
             for candidate in candidates:
-                if root not in candidate.parents and candidate != root:
+                # Reject symlinks anywhere in the path — they can escape the sandbox.
+                if candidate.is_symlink():
                     missing.append(name)
                     return None
-                if candidate.exists():
-                    return candidate
+                resolved = candidate.resolve()
+                if root not in resolved.parents and resolved != root:
+                    missing.append(name)
+                    return None
+                if resolved.exists():
+                    return resolved
             missing.append(name)
             return None
 

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import csv
-import io
 from datetime import datetime
 from pathlib import Path
 
@@ -37,7 +36,7 @@ def schedule_inc_patch(
     path = out_dir / f"{study_id}_optimized_schedule.inc"
 
     lines: list[str] = [
-        f"-- PetroFlow AI optimized schedule patch",
+        "-- PetroFlow AI optimized schedule patch",
         f"-- Study: {study_id}",
         f"-- Generated: {datetime.utcnow().isoformat()}Z",
         "-- Drop this .INC into the SCHEDULE section of the Eclipse/OPM Flow deck.",
@@ -45,7 +44,7 @@ def schedule_inc_patch(
     ]
     for ctrl in optimized_controls:
         name = ctrl.get("well", "WELL")
-        lines.append(f"WCONPROD")
+        lines.append("WCONPROD")
         lines.append(f"  {name:<10} 'OPEN' 'OIL' 1 1* 1* 1* {ctrl.get('rate', 1000):.2f} 1* 1* 1*")
         if ctrl.get("bhp") is not None:
             lines[-1] = lines[-1].rstrip() + f" {ctrl['bhp']:.2f}"
@@ -83,8 +82,22 @@ def decision_brief_pdf(
     baseline_npv: float,
     *,
     out_dir: str | Path | None = None,
+    validated_opm: bool = False,
 ) -> Path:
-    """One-page executive FDP decision brief (PDF)."""
+    """One-page executive FDP decision brief (PDF).
+
+    ``validated_opm`` must be True only when the study has genuinely completed
+    OPM Flow validation (a converged simulator run).  Without it the brief
+    refuses to claim full-physics validation — reports/exports validate state
+    honestly instead of fabricating it.
+    """
+    if not validated_opm:
+        raise ExportError(
+            f"study {study_id} has no OPM Flow validation evidence; "
+            "refusing to write a decision brief claiming full-physics validation. "
+            "Run a converged OPM Flow simulation and pass validated_opm=True."
+        )
+
     out_dir = Path(out_dir or settings.STUDY_ROOT / study_id / "exports")
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{study_id}_fdp_decision_brief.pdf"

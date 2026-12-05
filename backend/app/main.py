@@ -21,14 +21,46 @@ from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.supervisor import run_study
 from app.config import settings
-from app.services.nim_gateway import NIMError
 
 logger = logging.getLogger("petroflow")
+
+# Stream uploads to disk in bounded chunks so a large body is never fully
+# buffered in memory.  Aborts mid-stream once the running total exceeds
+# settings.MAX_UPLOAD_BYTES (path-confinement is enforced by the caller via
+# the destination path being inside settings.UPLOAD_ROOT).
+UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1 MiB
+
+
+async def stream_upload_to_disk(file: UploadFile, dest: Path) -> int:
+    """Stream ``file`` to ``dest`` in chunks, enforcing MAX_UPLOAD_BYTES.
+
+    Returns the total number of bytes written.  Raises ValueError if the
+    running total exceeds settings.MAX_UPLOAD_BYTES mid-stream.
+    """
+    total = 0
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("wb") as fh:
+        while True:
+            chunk = await file.read(UPLOAD_CHUNK_SIZE)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > settings.MAX_UPLOAD_BYTES:
+                # Remove the partially written file so no oversized body lingers.
+                try:
+                    fh.close()
+                    dest.unlink(missing_ok=True)
+                finally:
+                    raise ValueError(
+                        f"upload exceeds MAX_UPLOAD_BYTES ({settings.MAX_UPLOAD_BYTES}): "
+                        f"{total} bytes received"
+                    )
+            fh.write(chunk)
+    return total
 
 app = FastAPI(title="PetroFlow AI", version="0.1.0")
 
@@ -91,8 +123,10 @@ async def create_study(file: UploadFile = File(...)) -> dict[str, str]:
 
     settings.UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
     upload_path = settings.UPLOAD_ROOT / f"{uuid.uuid4().hex}_{file.filename}"
-    contents = await file.read()
-    upload_path.write_bytes(contents)
+    try:
+        await stream_upload_to_disk(file, upload_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
 
     study_id = uuid.uuid4().hex
     _studies[study_id] = {

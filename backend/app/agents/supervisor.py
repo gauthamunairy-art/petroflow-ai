@@ -19,15 +19,15 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from langgraph.graph import StateGraph, END
+from langgraph.graph import END, StateGraph
 
-from app.agents.intake_agent import IntakeAgent
-from app.agents.subsurface_agent import SubsurfaceAgent
-from app.agents.well_planner_agent import WellPlannerAgent
-from app.agents.simulation_agent import SimulationAgent
-from app.agents.surrogate_agent import SurrogateAgent
-from app.agents.optimizer_agent import OptimizerAgent
 from app.agents.critic_agent import CriticAgent
+from app.agents.intake_agent import IntakeAgent
+from app.agents.optimizer_agent import OptimizerAgent
+from app.agents.simulation_agent import SimulationAgent
+from app.agents.subsurface_agent import SubsurfaceAgent
+from app.agents.surrogate_agent import SurrogateAgent
+from app.agents.well_planner_agent import WellPlannerAgent
 from app.config import settings
 from app.models import StudyState, StudyStatus
 
@@ -95,14 +95,11 @@ class Supervisor:
         )
         builder.add_edge("reporting", END)
 
+        # Phase 0: no durable persistence.  A sqlite checkpointer is
+        # intentionally NOT wired here (SqliteSaver.from_conn_string returns a
+        # context manager, not a ready saver, and langgraph rejects it).
+        # Durable checkpointering (PostgreSQL/SQLite) is deferred to a later phase.
         checkpointer = None
-        if db_path:
-            try:
-                from langgraph.checkpoint.sqlite import SqliteSaver
-
-                checkpointer = SqliteSaver.from_conn_string(db_path)
-            except Exception:  # pragma: no cover - depends on langgraph version
-                checkpointer = None
 
         return builder.compile(checkpointer=checkpointer)
 

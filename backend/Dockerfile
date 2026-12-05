@@ -7,13 +7,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY backend/pyproject.toml ./
-RUN pip install --no-cache-dir -e ".[dev]"
+# Copy the whole backend so the editable install finds both pyproject.toml
+# and the `app` package (backend/app).  Phase 0 has no durable persistence;
+# PostgreSQL/SQLite checkpointering is deferred to a later phase.
+COPY backend/ ./backend/
+RUN pip install --no-cache-dir -e "backend/.[dev]"
 
-COPY backend ./backend
-COPY .claude ./claude_commands
-
-ENV PYTHONPATH=/app
+ENV PYTHONPATH=/app/backend
 ENV CELERY_TASK_ALWAYS_EAGER=true
 
 EXPOSE 8000

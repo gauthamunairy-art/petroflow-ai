@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     OPM_THREADS_PER_RUN: int = Field(default=1, ge=1, le=16)
 
     CORS_ORIGINS: str = "http://localhost:3000"
+    REDIS_URL: str = "redis://localhost:6379/0"
     MAX_UPLOAD_BYTES: int = Field(default=1_073_741_824, ge=1_048_576)
     MAX_UPLOAD_FILES: int = Field(default=2000, ge=1)
     MAX_COMPRESSION_RATIO: int = Field(default=100, ge=1)

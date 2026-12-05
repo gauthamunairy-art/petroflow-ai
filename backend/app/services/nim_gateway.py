@@ -17,15 +17,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import logging
 import random
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 
-import structlog
 import redis.asyncio as aioredis
+import structlog
 from openai import APIConnectionError, APIError, APIStatusError, AsyncOpenAI
 
 from app.config import settings
@@ -103,6 +102,87 @@ class TokenBucket:
     def headroom(self, now: float | None = None) -> int:
         """Whole RPM still available before hitting the 35 RPM limit."""
         return max(0, int(self._capacity) - int(self.recent_rpm(now)))
+
+
+class SlidingWindowLimiter:
+    """Hard 35-attempt sliding window over a 60-second trailing window.
+
+    Records the wall-clock timestamp of every acquired attempt.  Once
+    ``max_attempts`` attempts fall inside the trailing ``window_seconds``,
+    further acquires block until the oldest attempt slides out of the window.
+
+    Unlike :class:`TokenBucket` (which refills continuously and can burst
+    above the nominal rate), this enforces a strict cap: at most
+    ``max_attempts`` acquisitions per trailing window, never more.
+    """
+
+    def __init__(
+        self,
+        max_attempts: int,
+        window_seconds: int,
+        now: Callable[[], float] = time.time,
+    ) -> None:
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be >= 1")
+        if window_seconds < 1:
+            raise ValueError("window_seconds must be >= 1")
+        self._max_attempts = max_attempts
+        self._window = window_seconds
+        self._now = now
+        self._lock = asyncio.Lock()
+        self._attempts: deque[float] = deque()
+
+    @property
+    def _capacity(self) -> int:
+        return self._max_attempts
+
+    def _prune(self, now: float) -> None:
+        cutoff = now - self._window
+        while self._attempts and self._attempts[0] <= cutoff:
+            self._attempts.popleft()
+
+    def _count_in_window(self, now: float) -> int:
+        self._prune(now)
+        return len(self._attempts)
+
+    async def acquire(self, tokens: float = 1.0) -> None:
+        """Block until ``tokens`` acquisition slots are available in the window."""
+        while True:
+            async with self._lock:
+                now = self._now()
+                if self._count_in_window(now) + int(tokens) <= self._max_attempts:
+                    for _ in range(int(tokens)):
+                        self._attempts.append(now)
+                    return
+                # Window full — wait for the oldest attempt to slide out.
+                wait = (self._attempts[0] + self._window) - now
+            await asyncio.sleep(min(max(wait, 0.05), 60.0))
+
+    def acquire_sync(self, tokens: float = 1.0, block: bool = True) -> None:
+        """Non-async acquire used by tests / synchronous call sites.
+
+        When ``block`` is False and the window is full, raises
+        :class:`BlockingIOError`.
+        """
+        now = self._now()
+        self._prune(now)
+        if self._count_in_window(now) + int(tokens) <= self._max_attempts:
+            for _ in range(int(tokens)):
+                self._attempts.append(now)
+            return
+        if not block:
+            raise BlockingIOError("sliding window full: rate limit exceeded")
+        raise BlockingIOError("sliding window full: rate limit exceeded")
+
+    def recent_rpm(self, now: float | None = None) -> float:
+        """Attempts acquired in the trailing window, expressed as RPM."""
+        now = self._now() if now is None else now
+        return self._count_in_window(now) * (60.0 / self._window)
+
+    def headroom(self, now: float | None = None) -> int:
+        """Whole attempts still available before hitting the limit."""
+        now = self._now() if now is None else now
+        return max(0, self._max_attempts - self._count_in_window(now))
 
 
 # ---------------------------------------------------------------------------
@@ -264,7 +344,7 @@ class SqliteCache(_Cache):
         if row is None:
             return None
         content, reasoning, usage_json, created_at = row
-        if time.monotonic() - created_at > self._ttl:
+        if time.time() - created_at > self._ttl:
             return None
         return {
             "content": content,
@@ -313,27 +393,21 @@ class NimGateway:
         self._client = AsyncOpenAI(base_url=self.base_url, api_key=self.api_key)
         self._now = now
 
-        # Token bucket: prefer cross-process Redis Lua bucket; fall back to
-        # in-process bucket when Redis is unavailable.
-        self._bucket: TokenBucket | RedisLuaTokenBucket
-        self._redis: aioredis.Redis | None = None
-        try:
-            self._redis = aioredis.from_url(settings.REDIS_URL, encoding="utf-8", decode_responses=True)
-            self._bucket = RedisLuaTokenBucket(
-                redis_client=self._redis,
-                rate_per_second=max_rpm / 60.0,
-                capacity=float(max_rpm),
-                key="nim:token_bucket",
-                now=now,
-            )
-        except Exception:  # Redis unavailable → in-process fallback
-            self._redis = None
-            self._bucket = TokenBucket(
-                rate_per_second=max_rpm / 60.0, capacity=float(max_rpm), now=now
-            )
+        # Phase 0: hard 35-attempt sliding window over a 60s trailing window.
+        # Replaces the continuous-refill token bucket (which could burst above
+        # the nominal rate) and the cross-process Redis bucket (no Redis in
+        # Phase 0 — in-process only, durable persistence deferred).
+        self._bucket: SlidingWindowLimiter = SlidingWindowLimiter(
+            max_attempts=max_rpm, window_seconds=60, now=now
+        )
+        self._redis = None
 
-        cache_path = cache_path or (settings.STUDY_ROOT / "nim_cache.sqlite")
-        self._cache: _Cache = SqliteCache(str(cache_path), ttl_seconds=cache_ttl_seconds or settings.NIM_CACHE_TTL_SECONDS)
+        resolved_cache_path: str = str(
+            cache_path if cache_path is not None else settings.STUDY_ROOT / "nim_cache.sqlite"
+        )
+        self._cache: _Cache = SqliteCache(
+            resolved_cache_path, ttl_seconds=cache_ttl_seconds or settings.NIM_CACHE_TTL_SECONDS
+        )
         self._stats = {
             "requests": 0,
             "cache_hits": 0,
