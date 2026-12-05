@@ -4,7 +4,7 @@ import { useMemo } from "react"
 import { AlertTriangle, Clock3, ChevronRight } from "lucide-react"
 
 import { cn, fmtPct } from "@/lib/utils"
-import type { TimeseriesResult } from "@/lib/api"
+import type { TimeseriesResult } from "@/lib/api/types"
 
 const COLOURS = {
   oil: "#66d49a",

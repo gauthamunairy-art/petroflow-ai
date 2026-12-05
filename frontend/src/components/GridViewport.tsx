@@ -3,7 +3,7 @@
 import { useMemo } from "react"
 import { AlertTriangle, Box, Database, RefreshCw } from "lucide-react"
 
-import type { GridMeta } from "@/lib/api"
+import type { GridMeta } from "@/lib/api/types"
 
 // Corner-point grid visualization. When the backend exposes /grid/meta we draw a
 // representative active-cell block; otherwise an empty state names the missing endpoint.
