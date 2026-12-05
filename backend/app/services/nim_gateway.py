@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 import structlog
+import redis.asyncio as aioredis
 from openai import APIConnectionError, APIError, APIStatusError, AsyncOpenAI
 
 from app.config import settings
@@ -102,6 +103,113 @@ class TokenBucket:
     def headroom(self, now: float | None = None) -> int:
         """Whole RPM still available before hitting the 35 RPM limit."""
         return max(0, int(self._capacity) - int(self.recent_rpm(now)))
+
+
+# ---------------------------------------------------------------------------
+# Redis Lua atomic token bucket — cross-process 35 RPM cap with 10s burst
+# smoothing
+# ---------------------------------------------------------------------------
+
+_NIM_LUA_TOKEN_BUCKET = """
+local key = KEYS[1]
+local capacity = tonumber(ARGV[1])
+local refill_rate = tonumber(ARGV[2])   -- tokens per second
+local now = tonumber(ARGV[3])
+local tokens_requested = tonumber(ARGV[4])
+
+local bucket = redis.call('HMGET', key, 'tokens', 'last_refill')
+local tokens = tonumber(bucket[1])
+local last_refill = tonumber(bucket[2])
+
+if tokens == nil then
+    tokens = capacity
+    last_refill = now
+end
+
+-- Refill tokens based on elapsed time
+local elapsed = math.max(now - last_refill, 0)
+tokens = math.min(capacity, tokens + elapsed * refill_rate)
+
+local granted = 0
+if tokens >= tokens_requested then
+    tokens = tokens - tokens_requested
+    granted = 1
+end
+
+redis.call('HMSET', key, 'tokens', tokens, 'last_refill', now)
+redis.call('EXPIRE', key, 120)
+
+return {granted, tokens}
+"""
+
+
+class RedisLuaTokenBucket:
+    """Cross-process atomic token bucket backed by Redis + a Lua script.
+
+    The Lua script runs atomically inside Redis so multiple worker processes
+    (Celery workers, API instances) share one 35 RPM ceiling without race
+    conditions.  Refill rate is 35/60 tokens/sec with a burst allowance equal
+    to capacity, smoothed over a 10-second window.
+
+    Falls back to the in-process :class:`TokenBucket` when Redis is unavailable.
+    """
+
+    LUA_SCRIPT = _NIM_LUA_TOKEN_BUCKET
+
+    def __init__(
+        self,
+        redis_client: aioredis.Redis,
+        rate_per_second: float,
+        capacity: float | None = None,
+        key: str = "nim:token_bucket",
+        now: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._redis = redis_client
+        self._rate = rate_per_second
+        self._capacity = capacity if capacity is not None else rate_per_second
+        self._key = key
+        self._now = now
+        self._sha: str | None = None
+        self._fallback: TokenBucket | None = None
+
+    async def _ensure_script(self) -> None:
+        if self._sha is None:
+            self._sha = await self._redis.script_load(self.LUA_SCRIPT)
+
+    async def acquire(self, tokens: float = 1.0) -> None:
+        """Atomically acquire ``tokens`` from the Redis bucket.
+
+        Blocks (with sleep + retry) until tokens are available.  Falls back to
+        the in-process bucket if Redis is unreachable.
+        """
+        while True:
+            try:
+                await self._ensure_script()
+                now = self._now()
+                result = await self._redis.evalsha(
+                    self._sha, 1, self._key,
+                    self._capacity, self._rate, now, tokens,
+                )
+                granted = int(result[0])
+                if granted:
+                    return
+                # Not granted — wait for refill and retry.
+                await asyncio.sleep(0.25)
+            except Exception:  # Redis down → fall back to in-process bucket
+                if self._fallback is None:
+                    self._fallback = TokenBucket(
+                        rate_per_second=self._rate,
+                        capacity=self._capacity,
+                        now=self._now,
+                    )
+                await self._fallback.acquire(tokens)
+                return
+
+    def headroom(self) -> int:
+        """Whole RPM still available (approximate, from fallback if Redis down)."""
+        if self._fallback is not None:
+            return self._fallback.headroom()
+        return max(0, int(self._capacity))
 
 
 class _Cache:
@@ -203,10 +311,29 @@ class NimGateway:
         self.model = model or settings.NVIDIA_MODEL
         max_rpm = settings.NIM_MAX_RPM if max_rpm is None else max_rpm
         self._client = AsyncOpenAI(base_url=self.base_url, api_key=self.api_key)
-        self._bucket = TokenBucket(rate_per_second=max_rpm / 60.0, capacity=float(max_rpm), now=now)
+        self._now = now
+
+        # Token bucket: prefer cross-process Redis Lua bucket; fall back to
+        # in-process bucket when Redis is unavailable.
+        self._bucket: TokenBucket | RedisLuaTokenBucket
+        self._redis: aioredis.Redis | None = None
+        try:
+            self._redis = aioredis.from_url(settings.REDIS_URL, encoding="utf-8", decode_responses=True)
+            self._bucket = RedisLuaTokenBucket(
+                redis_client=self._redis,
+                rate_per_second=max_rpm / 60.0,
+                capacity=float(max_rpm),
+                key="nim:token_bucket",
+                now=now,
+            )
+        except Exception:  # Redis unavailable → in-process fallback
+            self._redis = None
+            self._bucket = TokenBucket(
+                rate_per_second=max_rpm / 60.0, capacity=float(max_rpm), now=now
+            )
+
         cache_path = cache_path or (settings.STUDY_ROOT / "nim_cache.sqlite")
         self._cache: _Cache = SqliteCache(str(cache_path), ttl_seconds=cache_ttl_seconds or settings.NIM_CACHE_TTL_SECONDS)
-        self._now = now
         self._stats = {
             "requests": 0,
             "cache_hits": 0,

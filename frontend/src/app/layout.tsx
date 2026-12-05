@@ -1,12 +1,18 @@
 import type { Metadata } from "next"
-import { Inter } from "next/font/google"
+import { Plus_Jakarta_Sans } from "next/font/google"
+import { JetBrains_Mono } from "next/font/google"
 import "./globals.css"
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" })
+const plusJakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-plus-jakarta" })
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-jetbrains-mono",
+})
 
 export const metadata: Metadata = {
-  title: "PetroFlow AI — Reservoir Simulation Dashboard",
-  description: "Upstream oil & gas reservoir simulation, surrogate optimization, and field development planning.",
+  title: "PetroFlow AI — Reservoir Simulation Workstation",
+  description:
+    "Upstream oil & gas reservoir simulation, surrogate optimization, and field development planning workstation.",
 }
 
 export default function RootLayout({
@@ -15,8 +21,10 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" className="h-full">
-      <body className={`${inter.variable} h-full antialiased`}>
+    <html lang="en" className="min-h-screen overflow-x-hidden bg-background text-foreground">
+      <body
+        className={`${plusJakarta.variable} ${jetbrainsMono.variable} min-h-screen overflow-x-hidden bg-background text-foreground antialiased`}
+      >
         {children}
       </body>
     </html>

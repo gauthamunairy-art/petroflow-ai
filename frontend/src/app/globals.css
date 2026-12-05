@@ -4,49 +4,98 @@
 
 @layer base {
   :root {
-    --background: 0 0% 5%;
-    --foreground: 0 0% 98%;
+    --background: rgb(7 11 18);
+    --foreground: rgb(248 250 252);
 
-    --card: 0 0% 8%;
-    --card-foreground: 0 0% 98%;
+    --card: rgb(15 22 35);
+    --card-foreground: rgb(248 250 252);
 
-    --popover: 0 0% 8%;
-    --popover-foreground: 0 0% 98%;
+    --popover: rgb(15 22 35);
+    --popover-foreground: rgb(248 250 252);
 
-    --primary: 199 89% 54%;
-    --primary-foreground: 0 0% 100%;
+    --primary: rgb(56 189 248);
+    --primary-foreground: rgb(7 11 18);
 
-    --secondary: 0 0% 15%;
-    --secondary-foreground: 0 0% 98%;
+    --secondary: rgb(15 22 35);
+    --secondary-foreground: rgb(248 250 252);
 
-    --muted: 0 0% 15%;
-    --muted-foreground: 0 0% 65%;
+    --muted: rgb(15 22 35);
+    --muted-foreground: rgb(148 163 184);
 
-    --accent: 0 0% 15%;
-    --accent-foreground: 0 0% 98%;
+    --accent: rgb(15 22 35);
+    --accent-foreground: rgb(248 250 252);
 
-    --destructive: 0 62% 50%;
-    --destructive-foreground: 0 0% 98%;
+    --destructive: rgb(244 63 94);
+    --destructive-foreground: rgb(248 250 252);
 
-    --border: 0 0% 20%;
-    --input: 0 0% 20%;
-    --ring: 199 89% 54%;
+    --border: rgb(148 163 184);
+    --input: rgb(148 163 184);
+    --ring: rgb(56 189 248);
 
     --radius: 0.5rem;
   }
 
   .dark {
-    --background: 0 0% 3%;
-    --foreground: 0 0% 98%;
+    --background: rgb(7 11 18);
+    --foreground: rgb(248 250 252);
+
+    --card: rgb(15 22 35);
+    --card-foreground: rgb(248 250 252);
+
+    --popover: rgb(15 22 35);
+    --popover-foreground: rgb(248 250 252);
+
+    --primary: rgb(56 189 248);
+    --primary-foreground: rgb(7 11 18);
+
+    --secondary: rgb(15 22 35);
+    --secondary-foreground: rgb(248 250 252);
+
+    --muted: rgb(15 22 35);
+    --muted-foreground: rgb(148 163 184);
+
+    --accent: rgb(15 22 35);
+    --accent-foreground: rgb(248 250 252);
+
+    --destructive: rgb(244 63 94);
+    --destructive-foreground: rgb(248 250 252);
+
+    --border: rgb(148 163 184);
+    --input: rgb(148 163 184);
+    --ring: rgb(56 189 248);
+  }
+
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+    font-feature-settings: "rlig" 1, "calt" 0;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 }
 
-@layer base {
-  * {
-    @apply border-border;
-  }
-  body {
-    @apply bg-background text-foreground;
-    font-feature-settings: "rlig" 1, "calt" 0.1;
-  }
+.glass {
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.text-cyan-500 {
+  color: rgb(56 189 248);
+}
+.text-emerald-500 {
+  color: rgb(16 185 129);
+}
+.text-amber-500 {
+  color: rgb(245 158 11);
+}
+.text-rose-500 {
+  color: rgb(244 63 94);
 }

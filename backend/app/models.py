@@ -24,6 +24,11 @@ class StudyStatus(str, Enum):
     INTAKE = "INTAKE"
     AUDIT = "AUDIT"
     AWAITING_GAPS = "AWAITING_GAPS"
+    # Parallel branches (LangGraph Send() fan-out / fan-in)
+    SUBSURFACE_SCREENING = "SUBSURFACE_SCREENING"
+    SUBSURFACE_COMPLETE = "SUBSURFACE_COMPLETE"
+    WELL_PLANNING = "WELL_PLANNING"
+    WELL_PLAN_COMPLETE = "WELL_PLAN_COMPLETE"
     DOE_SAMPLING = "DOE_SAMPLING"
     SURROGATE_TRAINING = "SURROGATE_TRAINING"
     OPTIMIZATION = "OPTIMIZATION"
@@ -148,6 +153,8 @@ class StudyState(BaseModel):
     audit_report: AuditReport | None = None
     missing_files: list[str] = Field(default_factory=list)
     doe_runs: list[DoERun] = Field(default_factory=list)
+    subsurface_report: dict[str, Any] = Field(default_factory=dict)
+    well_plan: dict[str, Any] = Field(default_factory=dict)
     surrogate_path: str = ""
     surrogate_metrics: SurrogateMetrics = Field(default_factory=SurrogateMetrics)
     optimization_result: OptimizationResult | None = None

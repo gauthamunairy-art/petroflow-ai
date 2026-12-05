@@ -57,6 +57,14 @@ function filterAppErrors(errors: string[]): string[] {
   );
 }
 
+// Open the DropZoneAudit dialog (View 3) so the file intake is reachable.
+async function openDropZone(page: any, timeout = 10000) {
+  await page.getByRole('button', { name: '+ New Study' }).click();
+  await expect(page.getByText(/Field Data Intake/)).toBeVisible({
+    timeout,
+  });
+}
+
 test.describe("PetroFlow AI E2E — verification gaps", () => {
   test("(a) missing-file gap prompt appears for incomplete deck", async ({
     page,
@@ -65,27 +73,22 @@ test.describe("PetroFlow AI E2E — verification gaps", () => {
 
     await page.goto("/");
 
-    // Upload an incomplete deck (missing props.inc INCLUDE target).
+    // Open the intake dialog, then upload an incomplete deck.
+    await openDropZone(page);
+
     const fileInput = page.locator('input[type="file"]').first();
     await fileInput.setInputFiles(INCOMPLETE_ZIP);
 
-    // Wait for the intake audit to detect the gap → "Submit missing files" button.
-    const gapButton = page.getByText(/Submit missing files/);
-    await expect(gapButton).toBeVisible({ timeout: 30000 });
-
-    // Click to open the gap dialog.
-    await gapButton.click();
-
-    // Wait for the shadcn/ui Dialog to animate open — match the dialog
-    // description text (distinct from the button label) since shadcn/ui renders
-    // via a portal that may not expose role=dialog immediately in headless
-    // Chromium.
-    await expect(
-      page.getByText(/Upload the missing file/),
-    ).toBeVisible({ timeout: 10000 });
-
-    // Verify the checklist shows "Gaps detected" (status → AWAITING_GAPS).
+    // Wait for the intake audit to detect the gap → checklist flips to "Gaps detected".
     await expect(page.getByText(/Gaps detected/)).toBeVisible({
+      timeout: 30000,
+    });
+
+    // Gap prompt section lists missing INCLUDE files with targeted upload.
+    await expect(page.getByText(/Missing INCLUDE file/)).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(page.getByText(/unblock/)).toBeVisible({
       timeout: 10000,
     });
 
@@ -101,15 +104,13 @@ test.describe("PetroFlow AI E2E — verification gaps", () => {
 
     await page.goto("/");
 
-    // Upload a complete spe1-like deck.
+    // Open the intake dialog, then upload a complete spe1-like deck.
+    await openDropZone(page);
+
     const fileInput = page.locator('input[type="file"]').first();
     await fileInput.setInputFiles(COMPLETE_ZIP);
 
-    // The AgentTimeline connects to SSE ("Live SSE" indicator) when the
-    // parent page receives the studyId from DropZoneAudit. Note: in
-    // headless Chromium, cross-origin EventSource may not fire onmessage
-    // immediately; the pipeline still completes via DropZoneAudit's HTTP
-    // polling. We therefore wait for the COMPLETED status directly.
+    // Wait for the COMPLETED status directly.
     const completedPill = page.getByText(/completed/i);
     await expect(completedPill).toBeVisible({ timeout: 180000 });
 
@@ -130,16 +131,23 @@ test.describe("PetroFlow AI E2E — verification gaps", () => {
 
     await page.goto("/");
 
-    // Wait for the home page to hydrate all components.
-    await expect(page.getByText(/Field Data Intake/)).toBeVisible({
-      timeout: 15000,
+    // Wait for Reservoir3DView to hydrate (dynamic import, client-side).
+    await expect(page.getByText(/Reservoir HUD/)).toBeVisible({
+      timeout: 20000,
     });
-    await expect(page.getByText(/Reservoir 3D View/)).toBeVisible();
-    await expect(page.getByText(/Economics & Uncertainty/)).toBeVisible();
+    await expect(page.getByText(/Best NPV/)).toBeVisible({
+      timeout: 20000,
+    });
+
+    // Open the intake dialog to confirm View 3 "Field Data Intake" is present.
+    await openDropZone(page);
 
     // Find canvases. Three.js canvas may have height=0 in headless mode due
     // to container sizing timing; ECharts canvases should be non-zero.
     const canvases = page.locator("canvas");
+    await expect(async () => {
+      expect(await canvases.count()).toBeGreaterThanOrEqual(2);
+    }).toPass({ timeout: 15000 });
     const canvasCount = await canvases.count();
     expect(canvasCount).toBeGreaterThanOrEqual(2);
 

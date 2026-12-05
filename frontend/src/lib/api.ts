@@ -11,6 +11,10 @@ export type StudyStatus =
   | "INTAKE"
   | "AUDIT"
   | "AWAITING_GAPS"
+  | "SUBSURFACE_SCREENING"
+  | "SUBSURFACE_COMPLETE"
+  | "WELL_PLANNING"
+  | "WELL_PLAN_COMPLETE"
   | "DOE_SAMPLING"
   | "SURROGATE_TRAINING"
   | "OPTIMIZATION"
@@ -93,6 +97,36 @@ export interface StudyManifest {
   artifacts: string[]
 }
 
+export interface WellIPRSummary {
+  well: string | null
+  wi: number | null
+  pi: number | null
+  qmax: number | null
+  rate_stb_d: number | null
+  bhp_psia: number | null
+}
+
+export interface WaterfloodBreakthrough {
+  sw_breakthrough: number | null
+  fw_at_breakthrough: number | null
+  water_cut_at_breakthrough: number | null
+}
+
+export interface HeterogeneityVDPLorenz {
+  vdp: number | null
+  lorenz_lc: number | null
+}
+
+export interface StudyPhysicsSummary {
+  ooip: number | null
+  mbe_drive: string | null
+  waterflood_breakthrough: WaterfloodBreakthrough | null
+  dca_eur: number | null
+  well_ipr_summary: WellIPRSummary[]
+  heterogeneity_vdp_lorenz: HeterogeneityVDPLorenz | null
+  solver_tier: string | null
+}
+
 export interface StudyState {
   study_id: string
   status: StudyStatus
@@ -100,6 +134,8 @@ export interface StudyState {
   audit_report: AuditReport | null
   missing_files: string[]
   doe_runs: DoERun[]
+  subsurface_report: Record<string, unknown> | null
+  well_plan: Record<string, unknown> | null
   surrogate_path: string
   surrogate_metrics: {
     r2: Record<string, number>
@@ -114,6 +150,7 @@ export interface StudyState {
   nim_traces: Record<string, unknown>[]
   manifest: StudyManifest | null
   error: string | null
+  physics_summary: StudyPhysicsSummary | null
 }
 
 export interface StudyEvent {

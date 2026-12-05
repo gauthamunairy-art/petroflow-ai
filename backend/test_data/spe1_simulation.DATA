@@ -1,0 +1,65 @@
+RUNSPEC
+  TITLE  SPE1 Simulation Test Deck - PetroFlow AI
+  METRIC
+  START 1 1 2000
+  END 1 1 2015
+  TUNING
+    1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+/
+
+GRID
+  NX 20 NY 20 NZ 5
+  DX
+    20* 100.0
+  /
+  DY
+    20* 100.0
+  /
+  DZ
+    5* 25.0
+  /
+  TOPS
+    20* 3000.0
+  /
+/
+
+EDIT
+  INCLUDE 'props.inc'
+/
+
+PROPS
+  ROCK
+    COMPDAT
+      'W1' 1 1 1 5 1* 1* 0.5 1* 1* 1* 1* 1*
+    /
+    PORV
+      100* 0.2
+    /
+    PERMX
+      100* 100.0
+    /
+  /
+
+SOLUTION
+  WELLSPECS
+    'W1' 1 1 1 1 1* 1* 0.5 1* 1* 1* 1* 1*
+    'W2' 10 10 1 5 1* 1* 0.5 1* 1* 1* 1* 1*
+  /
+
+SCHEDULE
+  WCONPROD
+    'W1' 'OPEN' 'OIL' 1 1* 1* 1* 1000 1* 1* 1*
+    'W2' 'OPEN' 'OIL' 1 1* 1* 1* 1000 1* 1* 1*
+  /
+  WCONINJE
+    'WI1' 'OPEN' 'WATER' 1 1* 1* 1* 1* 2000 1* 1*
+  /
+
+TIME
+  TSTEP
+    10 1* 1* 1 1*
+    30 1* 1* 1 1*
+    60 1* 1* 1 1*
+    90 1* 1* 1 1*
+    120 1* 1* 1 1*
+  /

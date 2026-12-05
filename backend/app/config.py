@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     )
     REDIS_URL: str = Field(default="redis://localhost:6379/0")
 
+    # ------------------------------------------------------------------ simulation mode
+    SIMULATION_MODE: str = Field(
+        default="synthetic_dev",
+        description="'real' for live OPM Flow / NIM calls, 'synthetic_dev' for local dev without external deps.",
+    )
+
     # ------------------------------------------------------------------ server
     HOST: str = Field(default="0.0.0.0")
     PORT: int = Field(default=8000)
