@@ -56,7 +56,7 @@ export default function Home() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Left column: Intake + Timeline */}
           <div className="lg:col-span-5 space-y-6">
-            <DropZoneAudit />
+            <DropZoneAudit onStudyCreated={setStudyId} />
             <div className="space-y-6">
               <AgentTimeline studyId={studyId ?? undefined} />
               <Card className="overflow-hidden">

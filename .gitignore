@@ -63,3 +63,7 @@ backend/*nim_test_out.txt
 
 # TypeScript build info
 *.tsbuildinfo
+
+# Playwright E2E output artifacts
+frontend/test-results/
+frontend/playwright-report/

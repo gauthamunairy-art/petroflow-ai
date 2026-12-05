@@ -23,7 +23,13 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
-import { subscribeToStudyEvents, readyz, type StudyEvent, type StudyStatus } from "@/lib/api"
+import {
+  subscribeToStudyEvents,
+  readyz,
+  getStudy,
+  type StudyEvent,
+  type StudyStatus,
+} from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 const AGENT_LABELS: Record<string, string> = {
@@ -95,6 +101,39 @@ export function AgentTimeline({ studyId }: { studyId?: string | null }) {
     }, 5000)
     return () => clearInterval(timer)
   }, [])
+
+  // HTTP polling fallback for status updates when SSE (EventSource) does not
+  // deliver events reliably (e.g. headless Chromium cross-origin). Keeps the
+  // AgentTimeline status pill in sync with the backend.
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  useEffect(() => {
+    if (!studyId) return
+    // Start polling
+    pollTimerRef.current = setInterval(async () => {
+      try {
+        const data = await getStudy(studyId)
+        setStatus(data.status)
+        if (
+          data.status === "COMPLETED" ||
+          data.status === "FAILED" ||
+          data.status === "AWAITING_GAPS"
+        ) {
+          if (pollTimerRef.current) {
+            clearInterval(pollTimerRef.current)
+            pollTimerRef.current = null
+          }
+        }
+      } catch {
+        // Silent
+      }
+    }, 2000)
+    return () => {
+      if (pollTimerRef.current) {
+        clearInterval(pollTimerRef.current)
+        pollTimerRef.current = null
+      }
+    }
+  }, [studyId])
 
   const latest = events[events.length - 1]
   const currentStatus = latest ? latest.data.status : status

@@ -24,7 +24,9 @@ const REQUIRED_FILES = [
   { name: "SCHEDULE section (wells/controls)", key: "SCHEDULE" },
 ]
 
-export function DropZoneAudit() {
+export function DropZoneAudit({
+  onStudyCreated,
+}: { onStudyCreated?: (studyId: string) => void } = {}) {
   const [studyId, setStudyId] = useState<string | null>(null)
   const [status, setStatus] = useState<StudyStatus | null>(null)
   const [study, setStudy] = useState<StudyState | null>(null)
@@ -77,6 +79,7 @@ export function DropZoneAudit() {
         setStudyId(result.study_id)
         setStatus(result.status)
         setShowChecklist(true)
+        onStudyCreated?.(result.study_id)
         startPolling(result.study_id)
       } catch (err) {
         setError(err instanceof Error ? err.message : "Upload failed")

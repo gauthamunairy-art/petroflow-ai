@@ -111,12 +111,18 @@ async def create_study(file: UploadFile = File(...)) -> dict[str, str]:
 async def _run_background(study_id: str, upload_path: str) -> None:
     try:
         result = await run_study(study_id, upload_path)
-        _studies[study_id]["status"] = result.get("status", "UNKNOWN")
-        _studies[study_id]["report"] = result.get("report")
-        _studies[study_id]["error"] = result.get("error")
-        logger.info("study_completed", study_id=study_id, status=result.get("status"))
+        # Merge the full final state so the frontend receives every field
+        # (audit_report, missing_files, surrogate_metrics, optimization_result,
+        # top3, validation, ...) not just status/report/error.
+        _studies[study_id].update(result)
+        logger.info(
+            "study_completed study_id=%s status=%s keys=%s",
+            study_id,
+            result.get("status"),
+            list(result.keys()),
+        )
     except Exception as exc:  # noqa: BLE001
-        logger.exception("study_failed", study_id=study_id)
+        logger.exception("study_failed study_id=%s", study_id)
         _studies[study_id]["status"] = "FAILED"
         _studies[study_id]["error"] = str(exc)
 
@@ -151,3 +157,42 @@ async def study_events(study_id: str) -> EventSourceResponse:
             await asyncio.sleep(1.0)
 
     return EventSourceResponse(event_publisher())
+
+
+@app.post("/studies/{study_id}/gaps")
+async def submit_gaps(study_id: str, files: list[UploadFile] = File(...)) -> dict[str, Any]:
+    """Submit missing files to unblock a study in AWAITING_GAPS status.
+
+    Saves uploaded gap files into the study's extracted directory and re-runs
+    the intake audit so the state machine can resume (AWAITING_GAPS -> AUDIT ->
+    DOE -> ... -> COMPLETED).
+    """
+    if study_id not in _studies:
+        raise HTTPException(status_code=404, detail="study not found")
+
+    study = _studies[study_id]
+    if study["status"] != "AWAITING_GAPS":
+        raise HTTPException(status_code=400, detail="study is not awaiting gaps")
+
+    # Save gap files into the study's extracted directory so the intake agent
+    # can find them when it re-walks INCLUDE references.
+    study_dir = Path(settings.STUDY_ROOT) / study_id
+    extracted_dir = study_dir / "extracted"
+    extracted_dir.mkdir(parents=True, exist_ok=True)
+
+    for f in files:
+        dest = extracted_dir / f.filename
+        contents = await f.read()
+        dest.write_bytes(contents)
+
+    # Re-run the study pointing at the extracted directory (now contains gap
+    # files). The intake agent treats a directory upload_path as a plain file
+    # walk, so it will discover the newly added gap files.
+    study["upload_path"] = str(extracted_dir)
+    asyncio.create_task(_run_background(study_id, str(extracted_dir)))
+
+    return {
+        "study_id": study_id,
+        "status": "INTAKE",
+        "message": "gap files submitted, study resuming",
+    }

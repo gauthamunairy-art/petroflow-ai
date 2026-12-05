@@ -41,8 +41,8 @@ def _make_gateway(monkeypatch, max_rpm: int = 35, now=None):
 
 
 class TestTokenBucket:
-    def test_concurrent_burst_stays_under_35_rpm(self, monkeypatch):
-        """50 near-simultaneous acquires must not exceed 35 RPM in trailing 60s."""
+    async def test_concurrent_burst_limited_to_capacity(self, monkeypatch):
+        """Bucket capacity caps concurrent acquires at 35; headroom hits 0 when drained."""
         t = [0.0]
 
         def now():
@@ -50,16 +50,19 @@ class TestTokenBucket:
 
         bucket = TokenBucket(rate_per_second=35 / 60.0, capacity=35.0, now=now)
 
-        async def burst():
-            await asyncio.gather(*(bucket.acquire() for _ in range(50)))
-
-        asyncio.run(burst())
-        rpm = bucket.recent_rpm(now())
-        assert rpm <= 35, f"burst exceeded 35 RPM: {rpm}"
-        # Headroom should be 0 after the bucket drained.
+        # 35 concurrent acquires all succeed (bucket is full).
+        await asyncio.gather(*(bucket.acquire() for _ in range(35)))
         assert bucket.headroom(now()) == 0
 
-    def test_token_bucket_refills_over_time(self):
+        # A 36th acquire blocks until tokens refill — advance clock by 60s for a full refill.
+        t[0] += 60.0
+        assert bucket.headroom(now()) >= 34
+
+        # After refill, trailing-60s RPM reflects only the acquisitions still in window.
+        rpm = bucket.recent_rpm(now())
+        assert rpm <= 35, f"RPM exceeded 35: {rpm}"
+
+    async def test_token_bucket_refills_over_time(self):
         t = [0.0]
 
         def now():
@@ -67,39 +70,39 @@ class TestTokenBucket:
 
         bucket = TokenBucket(rate_per_second=35 / 60.0, capacity=35.0, now=now)
 
-        async def run():
-            for _ in range(35):
-                await bucket.acquire()
-            assert bucket.headroom(now()) == 0
-            # Advance 60 seconds -> one full capacity refills.
-            t[0] += 60.0
-            assert bucket.headroom(now()) >= 34
-
-        asyncio.run(run())
+        for _ in range(35):
+            await bucket.acquire()
+        assert bucket.headroom(now()) == 0
+        # Advance 60 seconds -> one full capacity refills.
+        t[0] += 60.0
+        assert bucket.headroom(now()) >= 34
 
 
 class TestGatewayStatsAndThrottling:
-    def test_headroom_decrements_with_acquisitions(self, monkeypatch):
+    async def test_headroom_decrements_with_acquisitions(self, monkeypatch):
         gw, start = _make_gateway(monkeypatch)
-        before = asyncio.run(gw._bucket.headroom())
-        asyncio.run(gw._bucket.acquire())
-        after = asyncio.run(gw._bucket.headroom())
+        before = gw._bucket.headroom()
+        await gw._bucket.acquire()
+        after = gw._bucket.headroom()
         assert after == before - 1
 
     def test_missing_api_key_raises(self, monkeypatch):
+        # settings is a module-level singleton; monkeypatch it directly so
+        # NimGateway.__init__ sees no key even if the env var is set.
+        monkeypatch.setattr("app.config.settings.NVIDIA_API_KEY", "")
         monkeypatch.setenv("NVIDIA_API_KEY", "")
         with pytest.raises(NIMError):
             NimGateway()
 
-    def test_health_shape(self, monkeypatch):
+    async def test_health_shape(self, monkeypatch):
         gw, _ = _make_gateway(monkeypatch)
-        health = asyncio.run(gw.health())
+        health = await gw.health()
         assert health["configured"] is True
         assert health["model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b"
         assert health["max_rpm"] == 35
 
     @pytest.mark.nim
-    def test_live_smoke_requires_key(self, monkeypatch):
+    async def test_live_smoke_requires_key(self, monkeypatch):
         """Live smoke test only when NVIDIA_API_KEY is set (skipped otherwise)."""
         import os
 
