@@ -123,6 +123,10 @@ def build_grid_model_from_ingested(
             else np.ones((nz0, ny0, nx0), dtype=float)
         )
         poro_eff0 = np.clip(poro0 * act0 * ntg0 * oil_mask0, 0.0, 0.45)
+        # Scale permeability by active net-to-gross so inactive/shale blocks act as true low-perm barriers (avoids CFL stalls!)
+        perm_weight0 = np.clip(act0 * ntg0, 0.005, 1.0)
+        permx_eff0 = permx0 * perm_weight0
+        permz_eff0 = permz0 * perm_weight0
 
         # True block-averaging into (nz, ny, nx) preserving total active net oil pore volume
         z_edges = np.linspace(0, nz0, nz + 1, dtype=int)
@@ -138,12 +142,12 @@ def build_grid_model_from_ingested(
                 for kx in range(nx):
                     x0, x1 = int(x_edges[kx]), max(int(x_edges[kx]) + 1, int(x_edges[kx + 1]))
                     poro[kz, ky, kx] = float(np.mean(poro_eff0[z0:z1, y0:y1, x0:x1]))
-                    permx[kz, ky, kx] = float(np.mean(permx0[z0:z1, y0:y1, x0:x1]))
-                    permz[kz, ky, kx] = float(np.mean(permz0[z0:z1, y0:y1, x0:x1]))
+                    permx[kz, ky, kx] = float(np.mean(permx_eff0[z0:z1, y0:y1, x0:x1]))
+                    permz[kz, ky, kx] = float(np.mean(permz_eff0[z0:z1, y0:y1, x0:x1]))
 
         poro = np.clip(poro, 1e-4, 0.45)
-        permx = np.clip(permx, 0.1, 10000.0)
-        permz = np.clip(permz, 0.05, 5000.0)
+        permx = np.where(poro <= 0.002, 0.05, np.clip(permx, 0.1, 10000.0))
+        permz = np.where(poro <= 0.002, 0.01, np.clip(permz, 0.05, 5000.0))
 
         native_poro = float(deck_grid.get("poro_mean") or np.mean(poro0[act0 > 0]) or 0.20)
         if native_poro > 1e-4 and abs(poro_default - native_poro) / native_poro > 0.005:
