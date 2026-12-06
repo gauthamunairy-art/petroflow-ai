@@ -128,36 +128,49 @@ def _copy_dataset_files_to_study(study_id: str, ds: dict[str, Any], study_dir: P
 
 
 def _auto_seed_initial_study() -> None:
-    """On fresh ephemeral boots (e.g. Render Free), seed Volve automatically if no studies exist."""
+    """On fresh ephemeral boots (e.g. Render Free), seed all bundled public benchmark studies sequentially."""
     if not settings.AUTO_SEED_DEMO or store.list_studies():
         return
     catalog = {d["id"]: d for d in _load_public_datasets()}
-    ds = catalog.get("volve_excel") or catalog.get("opm_spe9") or next((d for d in catalog.values() if d.get("available")), None)
-    if not ds or not ds.get("available"):
-        return
     admin = store.get_user_by_email(settings.ADMIN_EMAIL)
     if not admin:
         return
-    study = store.create_study(
-        admin["id"],
-        name=ds["name"],
-        field_name=ds["field_name"],
-        asset_type="waterflood",
-        unit_system=ds["unit_system"],
-    )
-    study_dir = settings.studies_dir / study["id"]
-    _copy_dataset_files_to_study(study["id"], ds, study_dir)
-    audit = audit_study_workspace(study_dir)
-    store.update_study(
-        study["id"],
-        qc=audit["qc"],
-        assumptions=audit["assumptions"],
-        data_kind=audit["data_kind"],
-        status=audit["status"],
-        unit_system=audit["qc"]["unit_system"],
-    )
-    if audit["qc"]["is_complete"]:
-        launch_workflow(study["id"], "full_fdp")
+
+    seed_order = [
+        "volve_excel",
+        "opm_spe1",
+        "opm_spe9",
+        "egg_model",
+        "draugen_north_sea",
+        "opm_norne",
+    ]
+    for ds_id in seed_order:
+        ds = catalog.get(ds_id)
+        if not ds or not ds.get("available"):
+            continue
+        try:
+            study = store.create_study(
+                admin["id"],
+                name=ds["name"],
+                field_name=ds["field_name"],
+                asset_type="waterflood",
+                unit_system=ds["unit_system"],
+            )
+            study_dir = settings.studies_dir / study["id"]
+            _copy_dataset_files_to_study(study["id"], ds, study_dir)
+            audit = audit_study_workspace(study_dir)
+            store.update_study(
+                study["id"],
+                qc=audit["qc"],
+                assumptions=audit["assumptions"],
+                data_kind=audit["data_kind"],
+                status=audit["status"],
+                unit_system=audit["qc"]["unit_system"],
+            )
+            if audit["qc"]["is_complete"]:
+                launch_workflow(study["id"], "full_fdp")
+        except Exception:
+            continue
 
 
 @app.on_event("startup")
