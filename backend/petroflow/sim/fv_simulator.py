@@ -73,23 +73,81 @@ def build_grid_model_from_ingested(
         nx, ny, nz = max(2, nx0 // sx), max(2, ny0 // sy), max(1, nz0 // sz)
         n0 = nx0 * ny0 * nz0
 
-        dx_raw = float(np.mean(arrays.get("DX", arrays.get("DXV", [200.0])))) * l_fac * sx
-        dy_raw = float(np.mean(arrays.get("DY", arrays.get("DYV", [200.0])))) * l_fac * sy
-        dz_raw = float(np.mean(arrays.get("DZ", arrays.get("DZV", [20.0])))) * l_fac * sz
-        tops_raw = float(np.mean(arrays.get("TOPS", [2400.0 / l_fac]))) * l_fac
+        # Use true Cartesian DX/DY/DZ when provided, else true corner-point COORD/ZCORN dimensions
+        cp_dx = deck_grid.get("cp_dx")
+        cp_dy = deck_grid.get("cp_dy")
+        cp_dz = deck_grid.get("cp_dz")
+        cp_top = deck_grid.get("cp_top_depth")
+
+        dx_cell_m = (
+            float(np.mean(arrays["DX"])) * l_fac if arrays.get("DX")
+            else float(np.mean(arrays["DXV"])) * l_fac if arrays.get("DXV")
+            else float(cp_dx) * l_fac if cp_dx
+            else 100.0 * l_fac
+        )
+        dy_cell_m = (
+            float(np.mean(arrays["DY"])) * l_fac if arrays.get("DY")
+            else float(np.mean(arrays["DYV"])) * l_fac if arrays.get("DYV")
+            else float(cp_dy) * l_fac if cp_dy
+            else 100.0 * l_fac
+        )
+        dz_cell_m = (
+            float(np.mean(arrays["DZ"])) * l_fac if arrays.get("DZ")
+            else float(np.mean(arrays["DZV"])) * l_fac if arrays.get("DZV")
+            else float(cp_dz) * l_fac if cp_dz
+            else 10.0 * l_fac
+        )
+        tops_raw = (
+            float(np.mean(arrays["TOPS"])) * l_fac if arrays.get("TOPS")
+            else float(cp_top) * l_fac if cp_top
+            else 2400.0
+        )
+
+        # Volume-preserving upscaled block dimensions (exact bulk volume conservation!)
+        dx_raw = (nx0 * dx_cell_m) / nx
+        dy_raw = (ny0 * dy_cell_m) / ny
+        dz_raw = (nz0 * dz_cell_m) / nz
 
         poro0 = _reshape_or_fill(arrays.get("PORO"), n0, poro_default).reshape((nz0, ny0, nx0))
         permx0 = _reshape_or_fill(arrays.get("PERMX"), n0, perm_default).reshape((nz0, ny0, nx0))
         permz0 = _reshape_or_fill(arrays.get("PERMZ"), n0, perm_default * 0.1).reshape((nz0, ny0, nx0))
 
-        # Block-average into (nz, ny, nx) and honor user-tweaked mean porosity/permeability/thickness while preserving heterogeneity
-        poro = np.clip(poro0[: nz * sz : sz, : ny * sy : sy, : nx * sx : sx], 0.02, 0.45)
-        permx = np.clip(permx0[: nz * sz : sz, : ny * sy : sy, : nx * sx : sx], 0.1, 10000.0)
-        permz = np.clip(permz0[: nz * sz : sz, : ny * sy : sy, : nx * sx : sx], 0.05, 5000.0)
+        # Apply ACTNUM (active cell mask), NTG (net-to-gross), and EQUIL oil-zone mask so OOIP is physically exact
+        act0 = _reshape_or_fill(arrays.get("ACTNUM"), n0, 1.0).reshape((nz0, ny0, nx0))
+        act0 = np.where(act0 > 0.0, 1.0, 0.0)
+        ntg0 = np.clip(_reshape_or_fill(arrays.get("NTG"), n0, 1.0).reshape((nz0, ny0, nx0)), 0.0, 1.0)
+        oil_mask_raw = deck_grid.get("cp_oil_mask")
+        oil_mask0 = (
+            _reshape_or_fill(oil_mask_raw, n0, 1.0).reshape((nz0, ny0, nx0))
+            if oil_mask_raw
+            else np.ones((nz0, ny0, nx0), dtype=float)
+        )
+        poro_eff0 = np.clip(poro0 * act0 * ntg0 * oil_mask0, 0.0, 0.45)
 
-        native_poro = float(deck_grid.get("poro_mean") or np.mean(poro) or 0.20)
+        # True block-averaging into (nz, ny, nx) preserving total active net oil pore volume
+        z_edges = np.linspace(0, nz0, nz + 1, dtype=int)
+        y_edges = np.linspace(0, ny0, ny + 1, dtype=int)
+        x_edges = np.linspace(0, nx0, nx + 1, dtype=int)
+        poro = np.empty((nz, ny, nx), dtype=float)
+        permx = np.empty((nz, ny, nx), dtype=float)
+        permz = np.empty((nz, ny, nx), dtype=float)
+        for kz in range(nz):
+            z0, z1 = int(z_edges[kz]), max(int(z_edges[kz]) + 1, int(z_edges[kz + 1]))
+            for ky in range(ny):
+                y0, y1 = int(y_edges[ky]), max(int(y_edges[ky]) + 1, int(y_edges[ky + 1]))
+                for kx in range(nx):
+                    x0, x1 = int(x_edges[kx]), max(int(x_edges[kx]) + 1, int(x_edges[kx + 1]))
+                    poro[kz, ky, kx] = float(np.mean(poro_eff0[z0:z1, y0:y1, x0:x1]))
+                    permx[kz, ky, kx] = float(np.mean(permx0[z0:z1, y0:y1, x0:x1]))
+                    permz[kz, ky, kx] = float(np.mean(permz0[z0:z1, y0:y1, x0:x1]))
+
+        poro = np.clip(poro, 1e-4, 0.45)
+        permx = np.clip(permx, 0.1, 10000.0)
+        permz = np.clip(permz, 0.05, 5000.0)
+
+        native_poro = float(deck_grid.get("poro_mean") or np.mean(poro0[act0 > 0]) or 0.20)
         if native_poro > 1e-4 and abs(poro_default - native_poro) / native_poro > 0.005:
-            poro = np.clip(poro * (poro_default / native_poro), 0.02, 0.45)
+            poro = np.clip(poro * (poro_default / native_poro), 1e-4, 0.45)
 
         native_perm = float(deck_grid.get("permx_mean") or np.mean(permx) or 120.0)
         if native_perm > 1e-4 and abs(perm_default - native_perm) / native_perm > 0.005:
@@ -102,8 +160,8 @@ def build_grid_model_from_ingested(
 
         wells: list[dict[str, Any]] = []
         for w in deck.get("wells", []):
-            wi = max(0, min(nx - 1, int((w.get("i", 1) - 1) // sx)))
-            wj = max(0, min(ny - 1, int((w.get("j", 1) - 1) // sy)))
+            wi = max(0, min(nx - 1, int((w.get("i", 1) - 1) * nx // max(1, nx0))))
+            wj = max(0, min(ny - 1, int((w.get("j", 1) - 1) * ny // max(1, ny0))))
             wtype = w.get("type", "PRODUCER").upper()
             wells.append({
                 "name": w["name"],
@@ -127,9 +185,9 @@ def build_grid_model_from_ingested(
             "ny": ny,
             "nz": nz,
             "orig_dims": [nx0, ny0, nz0],
-            "dx_m": max(15.0, dx_raw),
-            "dy_m": max(15.0, dy_raw),
-            "dz_m": max(2.0, dz_raw),
+            "dx_m": max(2.0, dx_raw),
+            "dy_m": max(2.0, dy_raw),
+            "dz_m": max(1.0, dz_raw),
             "top_depth_m": max(300.0, tops_raw),
             "poro": poro,
             "permx": permx,

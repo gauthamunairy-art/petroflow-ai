@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { AgentMessage, AgentMode, ScreenSlug, usePFStore } from '@/lib/pfStore';
+import { fmtCurrencyMM } from '@/lib/v2api';
 import { AgentMarkdown } from './AgentMarkdown';
 import { ChatInlineWidgets } from './ChatInlineWidgets';
 
@@ -441,22 +442,23 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
                   <div className="rounded-[12px] border border-line bg-raised/40 px-3.5 py-2.5 font-mono text-[11px] grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div>
                       <div className="text-slate text-[9.5px]">Base NPV</div>
-                      <div className="text-ink font-semibold">${m.scenario_delta.base_npv_mmusd}M</div>
+                      <div className="text-ink font-semibold whitespace-nowrap">{fmtCurrencyMM(m.scenario_delta.base_npv_mmusd)}</div>
                     </div>
                     <div>
                       <div className="text-slate text-[9.5px]">Scenario NPV</div>
-                      <div className="text-flow-soft font-semibold">${m.scenario_delta.scenario_npv_mmusd}M</div>
+                      <div className="text-flow-soft font-semibold whitespace-nowrap">{fmtCurrencyMM(m.scenario_delta.scenario_npv_mmusd)}</div>
                     </div>
                     <div>
                       <div className="text-slate text-[9.5px]">Delta</div>
-                      <div className="text-ink font-semibold">
-                        {m.scenario_delta.npv_delta_mmusd >= 0 ? '+' : ''}
-                        ${m.scenario_delta.npv_delta_mmusd}M ({m.scenario_delta.npv_delta_pct}%)
+                      <div className="text-ink font-semibold whitespace-nowrap">
+                        {fmtCurrencyMM(m.scenario_delta.npv_delta_mmusd, true)} ({m.scenario_delta.npv_delta_pct}%)
                       </div>
                     </div>
                     <div>
                       <div className="text-slate text-[9.5px]">Break-even</div>
-                      <div className="text-ink font-semibold">${m.scenario_delta.breakeven_usd_bbl ?? '—'}/bbl</div>
+                      <div className="text-ink font-semibold whitespace-nowrap">
+                        {m.scenario_delta.breakeven_usd_bbl != null ? `$${m.scenario_delta.breakeven_usd_bbl}/bbl` : '—'}
+                      </div>
                     </div>
                   </div>
                 )}

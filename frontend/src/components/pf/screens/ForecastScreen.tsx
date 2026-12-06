@@ -156,16 +156,16 @@ export function ForecastScreen() {
   const rfOpt: EChartsOption = useMemo(() => {
     const baseCum = baseSim?.timeseries?.cum_oil_sm3 || [];
     const ooip = activeStudy?.summary?.ooip_sm3 || 1;
-    const optRf = ts?.cum_oil_sm3 ? ts.cum_oil_sm3.map((c: number) => Number((c / ooip).toFixed(3))) : fallback.rfBase;
-    const baseRf = baseCum.length ? baseCum.map((c: number) => Number((c / ooip).toFixed(3))) : fallback.rfNoInj;
+    const optRf = ts?.cum_oil_sm3 ? ts.cum_oil_sm3.map((c: number) => Number(((c / ooip) * 100).toFixed(1))) : fallback.rfBase.map((v) => Number((v * 100).toFixed(1)));
+    const baseRf = baseCum.length ? baseCum.map((c: number) => Number(((c / ooip) * 100).toFixed(1))) : fallback.rfNoInj.map((v) => Number((v * 100).toFixed(1)));
     const xCat = ts?.days ? ts.days.map((d: number) => `${(d / 365).toFixed(1)}y`) : fallback.pvi;
     return {
       backgroundColor: 'transparent',
-      grid: { left: 40, right: 12, top: 24, bottom: 24 },
-      tooltip: { trigger: 'axis', backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
+      grid: { left: 44, right: 12, top: 24, bottom: 24 },
+      tooltip: { trigger: 'axis', valueFormatter: (v) => `${v}%`, backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
       legend: { top: 0, right: 8, textStyle: { color: pal.slate, fontSize: 10 } },
       xAxis: { type: 'category', data: xCat, axisLabel: { color: pal.slate, fontSize: 9 }, axisLine: { lineStyle: { color: pal.grid } } },
-      yAxis: { type: 'value', axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
+      yAxis: { type: 'value', name: 'RF (%)', nameTextStyle: { color: pal.slate, fontSize: 9 }, axisLabel: { color: pal.slate, fontSize: 9, formatter: '{value}%' }, splitLine: { lineStyle: { color: pal.grid } } },
       series: [
         { name: 'Optimized FDP', type: 'line', data: optRf, smooth: true, symbol: 'none', lineStyle: { color: pal.flow, width: 2.2 } },
         { name: 'Base Case', type: 'line', data: baseRf, smooth: true, symbol: 'none', lineStyle: { color: pal.slate, width: 1.5, type: 'dashed' } },

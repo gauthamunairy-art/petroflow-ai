@@ -51,7 +51,9 @@ def compute_cashflow_metrics(
     cashflows = [-capex_total]  # Year 0 investment
     cum_cf = -capex_total
     payback_yr: float | None = None
+    economic_limit_yr: int | None = None
     total_oil_bbl = 0.0
+    peak_oil_bbl = 0.0
 
     for yr in range(1, max_yr + 1):
         d0 = t[0] + (yr - 1) * YEAR_DAYS
@@ -78,7 +80,6 @@ def compute_cashflow_metrics(
         wat_bbl = wat_sm3 / BBL_M3
         gas_mscf = gas_sm3 / MSCF_M3
         winj_bbl = winj_sm3 / BBL_M3
-        total_oil_bbl += oil_bbl
 
         gross_rev = oil_bbl * oil_price + gas_mscf * gas_price
         net_rev = gross_rev * (1.0 - royalty)
@@ -86,6 +87,14 @@ def compute_cashflow_metrics(
         ebt = net_rev - opex
         tax_due = max(0.0, ebt * tax)
         ncf = ebt - tax_due
+
+        # SPE-PRMS §2.1.3 Economic Limit Test (ELT): shut in depleted field once operating NCF turns negative
+        if yr >= 2 and ncf < 0 and peak_oil_bbl > 0 and oil_bbl < 0.15 * peak_oil_bbl:
+            economic_limit_yr = yr - 1
+            break
+
+        peak_oil_bbl = max(peak_oil_bbl, oil_bbl)
+        total_oil_bbl += oil_bbl
 
         prev_cum = cum_cf
         cum_cf += ncf
@@ -133,6 +142,7 @@ def compute_cashflow_metrics(
         "npv_mmusd": round(npv_usd / 1e6, 2),
         "irr_pct": irr_pct,
         "payback_yr": payback_yr,
+        "economic_limit_yr": economic_limit_yr,
         "breakeven_usd_bbl": breakeven,
         "capex_mmusd": round(capex_total / 1e6, 2),
         "total_oil_mmbbl": round(total_oil_bbl / 1e6, 3),

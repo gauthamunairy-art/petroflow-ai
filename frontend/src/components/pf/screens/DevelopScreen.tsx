@@ -6,8 +6,9 @@ import { Download, FileText } from 'lucide-react';
 import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
 import { EChartBox, useChartPalette } from '@/components/pf/EChartBox';
 import { AIExplainer } from '@/components/pf/AIExplainer';
+import { MetricFormulaPopover } from '@/components/pf/MetricFormulaPopover';
 import { usePFStore } from '@/lib/pfStore';
-import { api } from '@/lib/v2api';
+import { api, fmtCurrencyMM } from '@/lib/v2api';
 
 export function DevelopScreen() {
   const pal = useChartPalette();
@@ -102,6 +103,14 @@ export function DevelopScreen() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h2 className="text-[13px] font-semibold text-ink">FDP Strategy Matrix &amp; Recommended Infill Wells</h2>
+              <MetricFormulaPopover
+                title="FDP Strategy Economics & Carbon Intensity"
+                meaning="Compares each Field Development Plan option using SPE-PRMS after-tax discounted cashflow (P90/P50/P10), cumulative recovery factor, drilling/facilities CAPEX, and lifecycle CO₂ intensity."
+                formula="NPV = −CAPEX + Σ [ ((Oil·Po + Gas·Pg)·(1−Royalty) − OPEX)·(1−Tax) / (1 + r)^t ]  |  CI = kg CO₂e / boe"
+                unitNote="Units: $K = Thousands · $M = Millions · $B = Billions USD · % = Oil Recovery Factor · kg CO₂/boe = Carbon intensity per barrel of oil equivalent."
+                source="SPE-PRMS 2018 Discounted Cashflow + PetroFlow 3D TPFA-IMPES Scenario Optimizer."
+                screen="develop"
+              />
               <AIExplainer
                 title="FDP Strategy Matrix"
                 whatItIs="SPE-PRMS compliant comparison across all evaluated field development alternatives plus recommended infill well coordinates."
@@ -138,25 +147,25 @@ export function DevelopScreen() {
               <thead>
                 <tr className="border-b border-line text-[11px] text-slate">
                   <th className="py-2 pr-3 font-medium">FDP Scenario</th>
-                  <th className="py-2 px-3 font-medium">P90 NPV ($M)</th>
-                  <th className="py-2 px-3 font-medium">P50 NPV ($M)</th>
-                  <th className="py-2 px-3 font-medium">P10 NPV ($M)</th>
+                  <th className="py-2 px-3 font-medium">P90 NPV</th>
+                  <th className="py-2 px-3 font-medium">P50 NPV</th>
+                  <th className="py-2 px-3 font-medium">P10 NPV</th>
                   <th className="py-2 px-3 font-medium">Recovery (%)</th>
-                  <th className="py-2 px-3 font-medium">CAPEX ($M)</th>
-                  <th className="py-2 px-3 font-medium">Carbon (kgCO2/boe)</th>
+                  <th className="py-2 px-3 font-medium">CAPEX</th>
+                  <th className="py-2 px-3 font-medium">Carbon (kg CO₂/boe)</th>
                   <th className="py-2 pl-3 font-medium">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {scenarios.map((s) => (
                   <tr key={s.id} className="hover:bg-raised/60">
-                    <td className="py-2.5 pr-3 font-semibold text-ink">{s.name}</td>
-                    <td className="py-2.5 px-3 font-mono text-slate">${s.p90_npv_mmusd}M</td>
-                    <td className="py-2.5 px-3 font-mono font-semibold text-flow-soft">${s.p50_npv_mmusd}M</td>
-                    <td className="py-2.5 px-3 font-mono text-slate">${s.p10_npv_mmusd}M</td>
-                    <td className="py-2.5 px-3 font-mono text-ink">{s.recovery_factor_pct}%</td>
-                    <td className="py-2.5 px-3 font-mono text-ink">${s.capex_mmusd}M</td>
-                    <td className="py-2.5 px-3 font-mono text-slate">{s.carbon_intensity_kgco2_boe}</td>
+                    <td className="py-2.5 pr-3 font-semibold text-ink whitespace-nowrap">{s.name}</td>
+                    <td className="py-2.5 px-3 font-mono text-slate tabular-nums whitespace-nowrap">{fmtCurrencyMM(s.p90_npv_mmusd)}</td>
+                    <td className="py-2.5 px-3 font-mono font-semibold text-flow-soft tabular-nums whitespace-nowrap">{fmtCurrencyMM(s.p50_npv_mmusd)}</td>
+                    <td className="py-2.5 px-3 font-mono text-slate tabular-nums whitespace-nowrap">{fmtCurrencyMM(s.p10_npv_mmusd)}</td>
+                    <td className="py-2.5 px-3 font-mono text-ink tabular-nums whitespace-nowrap">{Number(s.recovery_factor_pct).toFixed(1)}%</td>
+                    <td className="py-2.5 px-3 font-mono text-ink tabular-nums whitespace-nowrap">{fmtCurrencyMM(s.capex_mmusd)}</td>
+                    <td className="py-2.5 px-3 font-mono text-slate tabular-nums whitespace-nowrap">{Number(s.carbon_intensity_kgco2_boe).toFixed(1)}</td>
                     <td className="py-2.5 pl-3">
                       {s.recommended ? (
                         <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold" style={{ backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }}>

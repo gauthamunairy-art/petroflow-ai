@@ -738,7 +738,7 @@ export const api = {
   runEvals: () => req<{ eval_run: EvalRunRecord }>('/api/v1/ai/evals/run', { method: 'POST' }),
 };
 
-// Unit display converters (backend canonical: sm3, sm3/d, bar)
+// Unit display converters (backend canonical: sm3, sm3/d, bar, mmusd)
 const SM3_TO_BBL = 1 / 0.158987294928;
 const BAR_TO_PSI = 14.503773773;
 
@@ -748,10 +748,68 @@ export function fmtRate(sm3d: number | undefined | null, mode: UnitMode): { val:
   return { val: Math.round(v), unit: 'Sm³/d' };
 }
 
+/** Smart compact scalar formatter (K / M / B) for tight KPI tiles */
+export function fmtCompactNum(val: number | undefined | null): string {
+  const v = Number(val ?? 0);
+  if (!Number.isFinite(v)) return '0';
+  const sign = v < 0 ? '-' : '';
+  const abs = Math.abs(v);
+  if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(2)}M`;
+  if (abs >= 1e4) return `${sign}${(abs / 1e3).toFixed(1)}K`;
+  return `${sign}${Math.round(abs).toLocaleString()}`;
+}
+
+/** Smart volume formatter: auto-scales stb / Mstb / MMstb / Bstb (FIELD) or Sm³ / kSm³ / MMSm³ / BSm³ (METRIC) */
 export function fmtVolumeMM(sm3: number | undefined | null, mode: UnitMode): string {
   const v = Number(sm3 ?? 0);
-  if (mode === 'FIELD') return `${((v * SM3_TO_BBL) / 1e6).toFixed(2)} MMstb`;
-  return `${(v / 1e6).toFixed(2)} MMSm³`;
+  if (!Number.isFinite(v) || v === 0) return mode === 'FIELD' ? '0 stb' : '0 Sm³';
+  const sign = v < 0 ? '-' : '';
+  const abs = Math.abs(v);
+  if (mode === 'FIELD') {
+    const bbl = abs * SM3_TO_BBL;
+    if (bbl >= 1e9) return `${sign}${(bbl / 1e9).toFixed(2)} Bstb`;
+    if (bbl >= 1e6) return `${sign}${(bbl / 1e6).toFixed(1)} MMstb`;
+    if (bbl >= 1e3) return `${sign}${(bbl / 1e3).toFixed(1)} Mstb`;
+    return `${sign}${Math.round(bbl).toLocaleString()} stb`;
+  }
+  if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(2)} BSm³`;
+  if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(1)} MMSm³`;
+  if (abs >= 1e3) return `${sign}${(abs / 1e3).toFixed(1)} kSm³`;
+  return `${sign}${Math.round(abs).toLocaleString()} Sm³`;
+}
+
+/** Exact full-precision volume string for tooltips and formula breakdown popovers */
+export function fmtExactVolume(sm3: number | undefined | null, mode: UnitMode): string {
+  const v = Number(sm3 ?? 0);
+  if (!Number.isFinite(v)) return '—';
+  if (mode === 'FIELD') {
+    const bbl = v * SM3_TO_BBL;
+    return `${Math.round(bbl).toLocaleString()} stb (${(bbl / 1e6).toFixed(2)} MMstb)`;
+  }
+  return `${Math.round(v).toLocaleString()} Sm³ (${(v / 1e6).toFixed(2)} MMSm³)`;
+}
+
+/** Smart USD currency formatter from backend $Millions (`mmusd`): auto-scales $K / $M / $B with proper negative sign */
+export function fmtCurrencyMM(mmusd: number | undefined | null, signed = false): string {
+  if (mmusd == null || !Number.isFinite(Number(mmusd))) return '—';
+  const v = Number(mmusd);
+  const sign = v < 0 ? '-' : signed && v > 0 ? '+' : '';
+  const abs = Math.abs(v);
+  if (abs >= 1000) return `${sign}$${(abs / 1000).toFixed(2)}B`;
+  if (abs >= 100) return `${sign}$${abs.toFixed(0)}M`;
+  if (abs >= 1) return `${sign}$${abs.toFixed(1)}M`;
+  if (abs >= 0.001) return `${sign}$${Math.round(abs * 1000).toLocaleString()}K`;
+  return '$0';
+}
+
+/** Exact USD currency string from $Millions for tooltips and formula popovers */
+export function fmtExactCurrencyMM(mmusd: number | undefined | null): string {
+  if (mmusd == null || !Number.isFinite(Number(mmusd))) return '—';
+  const v = Number(mmusd);
+  const sign = v < 0 ? '-' : '';
+  const absM = Math.abs(v);
+  return `${sign}$${absM.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Million USD`;
 }
 
 export function fmtPressure(bar: number | undefined | null, mode: UnitMode): string {

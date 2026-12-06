@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { Box, LineChart, Layers, BarChart3, SlidersHorizontal } from 'lucide-react';
-import { ChatWidgetSpec, fmtRate } from '@/lib/v2api';
+import { ChatWidgetSpec, fmtCurrencyMM, fmtRate } from '@/lib/v2api';
 import { usePFStore } from '@/lib/pfStore';
 import { GridProperty, Reservoir3DCanvas } from './Reservoir3DCanvas';
 import { EChartBox, useChartPalette } from './EChartBox';
@@ -127,14 +127,14 @@ function InlineScenariosWidget({ spec, expanded }: { spec: ChatWidgetSpec; expan
   const option: EChartsOption = useMemo(
     () => ({
       backgroundColor: 'transparent',
-      grid: { left: 46, right: 12, top: 24, bottom: 28 },
+      grid: { left: 52, right: 12, top: 24, bottom: 28 },
       legend: { top: 0, right: 6, textStyle: { color: pal.slate, fontSize: 10 } },
-      tooltip: { trigger: 'axis', backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
+      tooltip: { trigger: 'axis', valueFormatter: (v) => fmtCurrencyMM(Number(v)), backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
       xAxis: { type: 'category', data: scenarios.map((s) => shortName(s.name)), axisLabel: { color: pal.ink, fontSize: 9.5, interval: 0 }, axisLine: { lineStyle: { color: pal.grid } } },
-      yAxis: { type: 'value', axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
+      yAxis: { type: 'value', axisLabel: { color: pal.slate, fontSize: 9, formatter: (v: number) => fmtCurrencyMM(v) }, splitLine: { lineStyle: { color: pal.grid } } },
       series: [
-        { name: 'P50 NPV ($M)', type: 'bar', data: scenarios.map((s) => s.p50_npv_mmusd), barMaxWidth: 26, itemStyle: { color: pal.flow, borderRadius: [4, 4, 0, 0] } },
-        { name: 'CAPEX ($M)', type: 'bar', data: scenarios.map((s) => s.capex_mmusd), barMaxWidth: 22, itemStyle: { color: pal.gas, borderRadius: [4, 4, 0, 0] } },
+        { name: 'P50 NPV', type: 'bar', data: scenarios.map((s) => s.p50_npv_mmusd), barMaxWidth: 26, itemStyle: { color: pal.flow, borderRadius: [4, 4, 0, 0] } },
+        { name: 'CAPEX', type: 'bar', data: scenarios.map((s) => s.capex_mmusd), barMaxWidth: 22, itemStyle: { color: pal.gas, borderRadius: [4, 4, 0, 0] } },
       ],
     }),
     [scenarios, pal]

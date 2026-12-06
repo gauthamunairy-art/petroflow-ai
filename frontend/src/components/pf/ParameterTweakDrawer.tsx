@@ -10,7 +10,7 @@ import {
   Send,
   CheckCircle2,
 } from 'lucide-react';
-import { AgentOptimumRecord, AssumptionItem, fmtRate } from '@/lib/v2api';
+import { AgentOptimumRecord, AssumptionItem, fmtCompactNum, fmtCurrencyMM, fmtRate } from '@/lib/v2api';
 import { usePFStore } from '@/lib/pfStore';
 
 type ParamGroup = 'all' | 'pressure' | 'fluid' | 'rock' | 'economics';
@@ -250,36 +250,36 @@ export function ParameterTweakDrawer() {
           </div>
 
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 font-mono">
-            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5">
+            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5" title={`${oilDisp.val.toLocaleString()} ${oilDisp.unit}`}>
               <div className="text-[9px] text-slate">Oil</div>
-              <div className="text-[11.5px] font-bold text-ink tabular-nums">{oilDisp.val.toLocaleString()}</div>
+              <div className="text-[11px] font-bold text-ink tabular-nums whitespace-nowrap">{fmtCompactNum(oilDisp.val)}</div>
               <div className="text-[8.5px] text-muted">{oilDisp.unit}</div>
             </div>
-            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5">
+            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5" title={`${gasVal.toLocaleString()} ${gasUnit}`}>
               <div className="text-[9px] text-slate">Gas</div>
-              <div className="text-[11.5px] font-bold text-gas tabular-nums">{gasVal.toLocaleString()}</div>
+              <div className="text-[11px] font-bold text-gas tabular-nums whitespace-nowrap">{fmtCompactNum(gasVal)}</div>
               <div className="text-[8.5px] text-muted">{gasUnit}</div>
             </div>
-            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5">
+            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5" title={`${condDisp.val.toLocaleString()} ${condDisp.unit}`}>
               <div className="text-[9px] text-slate">Condensate</div>
-              <div className="text-[11.5px] font-bold text-gold tabular-nums">{condDisp.val.toLocaleString()}</div>
+              <div className="text-[11px] font-bold text-gold tabular-nums whitespace-nowrap">{fmtCompactNum(condDisp.val)}</div>
               <div className="text-[8.5px] text-muted">{condDisp.unit}</div>
             </div>
-            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5">
+            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5" title={`${watDisp.val.toLocaleString()} ${watDisp.unit}`}>
               <div className="text-[9px] text-slate">Water</div>
-              <div className="text-[11.5px] font-bold text-water tabular-nums">{watDisp.val.toLocaleString()}</div>
+              <div className="text-[11px] font-bold text-water tabular-nums whitespace-nowrap">{fmtCompactNum(watDisp.val)}</div>
               <div className="text-[8.5px] text-muted">{watDisp.unit}</div>
             </div>
-            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5">
+            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5" title={`${pressVal.toLocaleString()} ${pressUnit}`}>
               <div className="text-[9px] text-slate">Pressure</div>
-              <div className="text-[11.5px] font-bold text-ink tabular-nums">{pressVal.toLocaleString()}</div>
+              <div className="text-[11px] font-bold text-ink tabular-nums whitespace-nowrap">{pressVal.toLocaleString()}</div>
               <div className="text-[8.5px] text-muted">{pressUnit}</div>
             </div>
-            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5">
+            <div className="rounded-[9px] border border-line bg-panel px-2 py-1.5" title={`NPV ${fmtCurrencyMM(npvM)} · RF ${rfPct}%`}>
               <div className="text-[9px] text-slate">NPV / RF</div>
-              <div className="text-[11.5px] font-bold text-flow-soft tabular-nums">${npvM.toFixed(0)}M</div>
-              <div className="text-[8.5px] text-muted">
-                {rfPct}% {npvDelta !== null && Math.abs(npvDelta) >= 0.5 ? `(${npvDelta >= 0 ? '+' : ''}${npvDelta.toFixed(0)}M)` : ''}
+              <div className="text-[11px] font-bold text-flow-soft tabular-nums whitespace-nowrap">{fmtCurrencyMM(npvM)}</div>
+              <div className="text-[8.5px] text-muted whitespace-nowrap">
+                {rfPct}% {npvDelta !== null && Math.abs(npvDelta) >= 0.5 ? `(${fmtCurrencyMM(npvDelta, true)})` : ''}
               </div>
             </div>
           </div>

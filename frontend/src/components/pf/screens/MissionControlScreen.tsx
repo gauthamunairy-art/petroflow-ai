@@ -8,9 +8,10 @@ import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
 import { EChartBox, useChartPalette } from '@/components/pf/EChartBox';
 import { Reservoir3DCanvas } from '@/components/pf/Reservoir3DCanvas';
 import { AIExplainer } from '@/components/pf/AIExplainer';
+import { MetricFormulaPopover, MetricInputRow } from '@/components/pf/MetricFormulaPopover';
 import { generateForecastSeries } from '@/lib/kestrelDemo';
 import { usePFStore } from '@/lib/pfStore';
-import { fmtRate, fmtVolumeMM } from '@/lib/v2api';
+import { fmtCurrencyMM, fmtExactCurrencyMM, fmtExactVolume, fmtRate, fmtVolumeMM } from '@/lib/v2api';
 
 function MiniSparkline({ points, color }: { points: number[]; color: string }) {
   const safe = points.length >= 2 ? points : [1, 2];
@@ -53,16 +54,29 @@ export function MissionControlScreen() {
   const ts = optSim?.timeseries;
   const fallbackForecast = useMemo(() => generateForecastSeries('Base waterflood v3'), []);
 
-  // Build real KPI cards from active backend study
+  // Build real KPI cards from active backend study with smart K/M/B scaling & formula audit
   const ooipLabel = summary?.ooip_sm3 ? fmtVolumeMM(summary.ooip_sm3, unitMode) : '—';
+  const ooipExact = summary?.ooip_sm3 ? fmtExactVolume(summary.ooip_sm3, unitMode) : undefined;
   const rfPct = summary?.recovery_factor != null ? `${(summary.recovery_factor * 100).toFixed(1)}%` : '—';
   const wcPct = summary?.final_water_cut != null ? `${(summary.final_water_cut * 100).toFixed(1)}% final WC` : 'Run simulation';
-  const npvVal = summary?.npv_mmusd != null ? `$${summary.npv_mmusd.toFixed(1)}M` : '—';
+  const npvVal = summary?.npv_mmusd != null ? fmtCurrencyMM(summary.npv_mmusd) : '—';
+  const npvExact = summary?.npv_mmusd != null ? fmtExactCurrencyMM(summary.npv_mmusd) : undefined;
   const speSub =
     summary?.p90_npv_mmusd != null && summary?.p10_npv_mmusd != null
-      ? `P90 $${summary.p90_npv_mmusd.toFixed(0)}M / P10 $${summary.p10_npv_mmusd.toFixed(0)}M`
+      ? `P90 ${fmtCurrencyMM(summary.p90_npv_mmusd)} · P10 ${fmtCurrencyMM(summary.p10_npv_mmusd)}`
       : 'SPE-PRMS pending';
   const completedCount = liveStudies.filter((s) => s.status === 'COMPLETED').length;
+
+  const assumpMap = useMemo(() => {
+    const m: Record<string, number> = {};
+    (activeStudy?.assumptions || []).forEach((a) => {
+      m[a.key] = a.value;
+    });
+    return m;
+  }, [activeStudy]);
+
+  const optEcon = activeStudy?.results?.optimization?.economics;
+  const gm = activeGrid?.grid_meta;
 
   const oilSpark: number[] = useMemo(() => {
     const arr: number[] = ts?.oil_rate_sm3d || [];
@@ -71,30 +85,101 @@ export function MissionControlScreen() {
     return arr.filter((_, i) => i % step === 0).slice(0, 8);
   }, [ts]);
 
-  const kpis = [
+  const kpis: {
+    label: string;
+    value: string;
+    fullTitle: string;
+    sub: string;
+    spark: number[];
+    formula: {
+      meaning: string;
+      formula: string;
+      exactValue?: string;
+      unitNote?: string;
+      inputs: MetricInputRow[];
+      source: string;
+    };
+  }[] = [
     {
       label: 'Portfolio studies',
-      value: String(liveStudies.length),
-      sub: `${completedCount} simulated · ${publicDatasets.length} benchmarks`,
+      value: `${liveStudies.length} ${liveStudies.length === 1 ? 'study' : 'studies'}`,
+      fullTitle: `${liveStudies.length} studies (${completedCount} simulated, ${publicDatasets.length} public benchmarks)`,
+      sub: `${completedCount} simulated · ${publicDatasets.length} datasets`,
       spark: [1, 2, 3, Math.max(3, completedCount), Math.max(4, liveStudies.length)],
+      formula: {
+        meaning: 'Total reservoir studies currently loaded in your PetroFlow SQLite workspace alongside ready-to-load public benchmarks.',
+        formula: 'Count(Active Studies in SQLite) · Status == COMPLETED',
+        exactValue: `${liveStudies.length} studies (${completedCount} simulated, ${publicDatasets.length} public datasets)`,
+        inputs: [
+          { label: 'Active study', value: activeStudy?.name || 'None' },
+          { label: 'Solver tier', value: activeStudy?.solver_tier || 'screening_simulator' },
+          { label: 'Unit system', value: unitMode === 'FIELD' ? 'FIELD (stb, psia, ft)' : 'METRIC (Sm³, bar, m)' },
+        ],
+        source: 'PetroFlow Workspace SQLite Store & Bundled Public Benchmarks (Volve, SPE1, SPE9, Norne, Egg, Draugen).',
+      },
     },
     {
       label: 'Original oil in place',
       value: ooipLabel,
-      sub: `${summary?.active_cells?.toLocaleString() ?? activeGrid?.grid_meta.active_cells?.toLocaleString() ?? '0'} cells · ${summary?.well_count ?? activeGrid?.wells.length ?? 0} wells`,
+      fullTitle: ooipExact || ooipLabel,
+      sub: `${(summary?.active_cells ?? gm?.active_cells ?? 0).toLocaleString()} cells · ${summary?.well_count ?? activeGrid?.wells.length ?? 0} wells`,
       spark: [20, 28, 35, 42, 48, 52],
+      formula: {
+        meaning: 'Original Oil In Place (OOIP / STOIIP) — total volume of stock-tank oil trapped in the reservoir pore space before production starts.',
+        formula: 'OOIP = Σ (dx · dy · dz · ACTNUM · NTG · φ · (1 − Swi)) / Boi',
+        exactValue: ooipExact,
+        unitNote:
+          unitMode === 'FIELD'
+            ? 'Units: stb = stock-tank barrels · Mstb = Thousand · MMstb = Million · Bstb = Billion (1 Sm³ = 6.28981 stb).'
+            : 'Units: Sm³ = standard cubic meters · kSm³ = Thousand · MMSm³ = Million · BSm³ = Billion.',
+        inputs: [
+          { label: 'Simulation grid', value: gm ? `${gm.nx}×${gm.ny}×${gm.nz} (${gm.active_cells.toLocaleString()} cells)` : 'Pending' },
+          { label: 'Porosity (φ)', value: `${((assumpMap.porosity ?? 0.2) * 100).toFixed(1)}%` },
+          { label: 'Initial water sat (Swi)', value: `${((assumpMap.swi ?? 0.22) * 100).toFixed(1)}%` },
+          { label: 'Formation vol factor (Boi)', value: `${(assumpMap.bo_init ?? 1.25).toFixed(2)} rb/stb` },
+        ],
+        source: 'Volumetric Material Balance on 3D Corner-Point / Cartesian Grid (honoring COORD/ZCORN, ACTNUM, NTG & EQUIL OWC/GOC contacts).',
+      },
     },
     {
       label: 'Recovery factor',
       value: rfPct,
+      fullTitle: `${rfPct} recovery factor (${wcPct})`,
       sub: wcPct,
       spark: oilSpark,
+      formula: {
+        meaning: 'Fraction of Original Oil In Place (OOIP) recovered over the simulated field life. Final WC is the water cut (% water in total produced liquid) at end of forecast.',
+        formula: 'RF = (Cumulative Oil Produced / OOIP) × 100%  |  WC = Qw / (Qo + Qw)',
+        exactValue: summary?.recovery_factor != null ? `${(summary.recovery_factor * 100).toFixed(2)}% (Final WC: ${((summary.final_water_cut ?? 0) * 100).toFixed(1)}%)` : undefined,
+        unitNote: 'Units: % (percentage of OOIP recovered). Typical waterflood recovery ranges from 20% to 45% depending on permeability & mobility ratio.',
+        inputs: [
+          { label: 'Cum. Oil Produced', value: optSim?.metrics?.cum_oil_sm3 ? fmtVolumeMM(optSim.metrics.cum_oil_sm3, unitMode) : '—' },
+          { label: 'Residual oil sat (Sor)', value: `${((assumpMap.sor ?? 0.22) * 100).toFixed(1)}%` },
+          { label: 'Oil / Water viscosity', value: `${(assumpMap.oil_visc_cp ?? 1.2).toFixed(2)} / ${(assumpMap.water_visc_cp ?? 0.45).toFixed(2)} cP` },
+          { label: 'Active wells', value: `${summary?.well_count ?? activeGrid?.wells.length ?? 0} wells` },
+        ],
+        source: '3D Two-Phase Darcy Finite-Volume Simulator (TPFA + CFL-adaptive IMPES + Peaceman Well Index).',
+      },
     },
     {
       label: 'After-tax NPV (P50)',
       value: npvVal,
+      fullTitle: `${npvExact || npvVal} · ${speSub}`,
       sub: speSub,
       spark: [summary?.p90_npv_mmusd ?? 100, summary?.p50_npv_mmusd ?? 180, summary?.npv_mmusd ?? 200, summary?.p10_npv_mmusd ?? 260],
+      formula: {
+        meaning: 'After-tax Net Present Value (discounted cashflow) with SPE-PRMS P90 (conservative low) and P10 (upside high) uncertainty bounds and Economic Limit shut-in.',
+        formula: 'NPV = −CAPEX + Σ [ ((Oil·Po + Gas·Pg)·(1−Royalty) − OPEX)·(1−Tax) / (1 + r)^t ]',
+        exactValue: npvExact,
+        unitNote: 'Units: USD · $K = Thousands · $M = Millions · $B = Billions. P90 = 90% confidence floor; P50 = median; P10 = upside.',
+        inputs: [
+          { label: 'Oil / Gas price', value: `$${(assumpMap.oil_price_usd_bbl ?? 75).toFixed(0)}/bbl · $${(assumpMap.gas_price_usd_mscf ?? 4.5).toFixed(1)}/Mscf` },
+          { label: 'Discount / Royalty / Tax', value: `${((assumpMap.discount_rate ?? 0.1) * 100).toFixed(0)}% / ${((assumpMap.royalty_rate ?? 0.125) * 100).toFixed(1)}% / ${((assumpMap.tax_rate ?? 0.3) * 100).toFixed(0)}%` },
+          { label: 'SPE-PRMS P90 / P10', value: speSub },
+          { label: 'Economic limit', value: optEcon?.economic_limit_yr ? `Year ${optEcon.economic_limit_yr} (ELT shut-in)` : 'Full forecast horizon' },
+        ],
+        source: 'SPE-PRMS 2018 Discounted Cashflow & Economic Limit Test (§2.1.3) + 500-Run Monte Carlo Uncertainty.',
+      },
     },
   ];
 
@@ -217,18 +302,32 @@ export function MissionControlScreen() {
           </div>
         </div>
 
-        {/* 4 Live Study KPI Cards */}
+        {/* 4 Live Study KPI Cards — uniform font, complete units, zero truncation, clickable fx formula audit */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
           {kpis.map((kpi) => (
-            <div key={kpi.label} className="pf-card px-4 py-3.5 flex items-end justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[11px] font-medium text-slate">{kpi.label}</div>
-                <div className="font-display text-[24px] font-bold tracking-[-0.02em] text-flow-soft tabular-nums leading-tight mt-1 truncate">
-                  {kpi.value}
-                </div>
-                <div className="text-[11px] text-slate mt-1 truncate">{kpi.sub}</div>
+            <div key={kpi.label} className="pf-card px-4 py-3.5 flex flex-col justify-between gap-1.5" title={kpi.fullTitle}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-slate">{kpi.label}</span>
+                <MetricFormulaPopover
+                  title={kpi.label}
+                  meaning={kpi.formula.meaning}
+                  formula={kpi.formula.formula}
+                  exactValue={kpi.formula.exactValue}
+                  unitNote={kpi.formula.unitNote}
+                  inputs={kpi.formula.inputs}
+                  source={kpi.formula.source}
+                  screen="mission"
+                />
               </div>
-              <MiniSparkline points={kpi.spark} color={pal.gold} />
+              <div className="flex items-end justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-display text-[20px] sm:text-[21px] font-bold tracking-[-0.02em] text-flow-soft tabular-nums leading-tight whitespace-nowrap">
+                    {kpi.value}
+                  </div>
+                  <div className="text-[10.5px] text-slate mt-1 leading-snug">{kpi.sub}</div>
+                </div>
+                <MiniSparkline points={kpi.spark} color={pal.gold} />
+              </div>
             </div>
           ))}
         </div>
@@ -349,7 +448,7 @@ export function MissionControlScreen() {
                         <div className="text-xs font-semibold text-ink truncate">{st.name}</div>
                         <div className="text-[10px] text-slate truncate font-mono">
                           {st.field_name || st.data_kind} · {st.summary?.well_count ?? 0} wells ·{' '}
-                          {st.summary?.npv_mmusd != null ? `NPV $${st.summary.npv_mmusd.toFixed(1)}M` : 'Not simulated'}
+                          {st.summary?.npv_mmusd != null ? `NPV ${fmtCurrencyMM(st.summary.npv_mmusd)}` : 'Not simulated'}
                         </div>
                       </button>
 

@@ -5,8 +5,10 @@ import type { EChartsOption } from 'echarts';
 import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
 import { EChartBox, useChartPalette } from '@/components/pf/EChartBox';
 import { AIExplainer } from '@/components/pf/AIExplainer';
+import { MetricFormulaPopover } from '@/components/pf/MetricFormulaPopover';
 import { generateHistoryMatchData } from '@/lib/kestrelDemo';
 import { usePFStore } from '@/lib/pfStore';
+import { fmtCurrencyMM, fmtExactCurrencyMM } from '@/lib/v2api';
 
 export function HistoryMatchScreen() {
   const pal = useChartPalette();
@@ -39,7 +41,13 @@ export function HistoryMatchScreen() {
       grid: { left: 52, right: 18, top: 18, bottom: 26 },
       tooltip: { trigger: 'axis', backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
       xAxis: { type: 'category', data: ['P90 (Low)', 'P50 (Best)', 'P10 (High)'], axisLabel: { color: pal.ink, fontSize: 10 }, axisLine: { lineStyle: { color: pal.grid } } },
-      yAxis: { type: 'value', name: 'NPV ($M)', nameTextStyle: { color: pal.slate, fontSize: 9 }, axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
+      yAxis: {
+        type: 'value',
+        name: 'After-Tax NPV',
+        nameTextStyle: { color: pal.slate, fontSize: 9 },
+        axisLabel: { color: pal.slate, fontSize: 9, formatter: (v: number) => fmtCurrencyMM(v) },
+        splitLine: { lineStyle: { color: pal.grid } },
+      },
       series: [
         {
           type: 'bar',
@@ -81,13 +89,22 @@ export function HistoryMatchScreen() {
     <PetroFlowShell screen="history-match">
       <div className="space-y-4 max-w-[1460px] mx-auto">
         <div className="pf-card p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-medium text-ink tabular-nums">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-ink tabular-nums">
             <span>
               SPE-PRMS Uncertainty ({realizations} Monte Carlo realizations) <span className="text-slate mx-1.5">|</span> P90{' '}
-              <strong className="text-water">${p90.toFixed(1)}M</strong> ≤ P50{' '}
-              <strong className="text-flow-soft">${p50.toFixed(1)}M</strong> ≤ P10{' '}
-              <strong className="text-gold">${p10.toFixed(1)}M</strong>
+              <strong className="text-water">{fmtCurrencyMM(p90)}</strong> ≤ P50{' '}
+              <strong className="text-flow-soft">{fmtCurrencyMM(p50)}</strong> ≤ P10{' '}
+              <strong className="text-gold">{fmtCurrencyMM(p10)}</strong>
             </span>
+            <MetricFormulaPopover
+              title="SPE-PRMS P90 / P50 / P10 Uncertainty"
+              meaning="Probabilistic after-tax NPV range across 500 Monte Carlo realizations varying permeability, porosity, oil price, and CAPEX."
+              formula="P90 = 10th Percentile (90% chance to exceed)  ≤  P50 = Median  ≤  P10 = 90th Percentile"
+              exactValue={`P90 ${fmtExactCurrencyMM(p90)} | P50 ${fmtExactCurrencyMM(p50)} | P10 ${fmtExactCurrencyMM(p10)}`}
+              unitNote="Units: $K = Thousands · $M = Millions · $B = Billions USD."
+              source="SPE-PRMS 2018 Probabilistic Reserves & Uncertainty Standards."
+              screen="history-match"
+            />
             <AIExplainer
               title="SPE-PRMS History Match & Uncertainty"
               whatItIs="500-realization Latin Hypercube / Monte Carlo uncertainty ensemble enforcing strict SPE-PRMS ordering (P90 conservative ≤ P50 median ≤ P10 upside)."
