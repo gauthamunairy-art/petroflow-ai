@@ -128,6 +128,7 @@ def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
     wconinje: list[dict[str, Any]] = []
     equil: list[float] | None = None
     density: list[float] | None = None
+    swof_tables: list[list[list[float]]] = []
     swof_rows: list[list[float]] = []
 
     visited: set[Path] = set()
@@ -275,8 +276,11 @@ def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
                 recs, i = _read_records_after_keyword(lines, i)
                 for rec in recs:
                     nums = expand_numeric_tokens(rec, max_items=1000)
-                    for k in range(0, len(nums) - 3, 4):
-                        swof_rows.append(nums[k : k + 4])
+                    tbl = [nums[k : k + 4] for k in range(0, len(nums) - 3, 4)]
+                    if tbl:
+                        swof_tables.append(tbl)
+                        if not swof_rows:
+                            swof_rows.extend(tbl)
                 continue
 
             if kw == "WELSPECS":
@@ -395,15 +399,16 @@ def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
                 "fix": "Ensure all PERMX entries are >= 0",
             })
 
-    if swof_rows:
-        sws = [r[0] for r in swof_rows]
+    for tbl_idx, tbl in enumerate(swof_tables, start=1):
+        sws = [r[0] for r in tbl]
         if any(sws[i] > sws[i + 1] for i in range(len(sws) - 1)):
             issues.append({
                 "severity": "ERROR",
-                "location": "SWOF",
+                "location": f"SWOF (region {tbl_idx})",
                 "issue": "SWOF water saturation column is not monotonically increasing",
                 "fix": "Sort SWOF table by strictly increasing Sw",
             })
+            break
 
     has_errors = any(it["severity"] == "ERROR" for it in issues)
     nx, ny, nz = dims if dims else (0, 0, 0)

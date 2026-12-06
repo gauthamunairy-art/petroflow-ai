@@ -76,9 +76,5 @@ backend/*nim_test_out.txt
 frontend/test-results/
 frontend/playwright-report/
 
-# Large raw public datasets (reproducible via scripts/fetch_datasets.py)
-# Kept tracked: datasets/README.md, datasets/manifest.json, datasets/volve/volve_monthly_production.csv
-datasets/opm/
-datasets/volve/*.xlsx
-datasets/las/
+# Public benchmark datasets (all <= 11 MB/file, ~40 MB total) are tracked directly so Render & Vercel have instant offline access
 

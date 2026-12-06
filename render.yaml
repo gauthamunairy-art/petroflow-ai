@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     rootDir: backend
-    buildCommand: pip install --upgrade pip && pip install -r requirements.txt && python ../scripts/fetch_datasets.py
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt && python ../scripts/fetch_datasets.py --out ../datasets
     startCommand: uvicorn petroflow.api.app:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /healthz
     envVars:

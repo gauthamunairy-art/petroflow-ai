@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -95,12 +96,43 @@ app.add_middleware(
 )
 
 
+def _copy_dataset_files_to_study(study_id: str, ds: dict[str, Any], study_dir: Path) -> None:
+    files_dir = study_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    base_dir: Path | None = ds.get("_base_dir")
+    seen_rel: set[str] = set()
+    for src in ds["_paths"]:
+        rel: Path
+        if base_dir is not None:
+            try:
+                rel = src.relative_to(base_dir)
+            except ValueError:
+                rel = Path(src.name)
+        else:
+            rel = Path(src.name)
+        rel_str = str(rel).replace("\\", "/")
+        if rel_str in seen_rel:
+            continue
+        seen_rel.add(rel_str)
+        dst = confine_path(files_dir, rel)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        store.add_file(
+            study_id,
+            rel_str,
+            dst,
+            src.suffix.lower().lstrip("."),
+            dst.stat().st_size,
+            sha256_file(dst),
+        )
+
+
 def _auto_seed_initial_study() -> None:
-    """On fresh ephemeral boots (e.g. Render Free), seed SPE9 automatically if no studies exist."""
+    """On fresh ephemeral boots (e.g. Render Free), seed Volve automatically if no studies exist."""
     if not settings.AUTO_SEED_DEMO or store.list_studies():
         return
-    catalog = _discover_public_datasets()
-    ds = catalog.get("opm_spe9") or next((d for d in catalog.values() if d.get("available")), None)
+    catalog = {d["id"]: d for d in _load_public_datasets()}
+    ds = catalog.get("volve_excel") or catalog.get("opm_spe9") or next((d for d in catalog.values() if d.get("available")), None)
     if not ds or not ds.get("available"):
         return
     admin = store.get_user_by_email(settings.ADMIN_EMAIL)
@@ -114,25 +146,7 @@ def _auto_seed_initial_study() -> None:
         unit_system=ds["unit_system"],
     )
     study_dir = settings.studies_dir / study["id"]
-    files_dir = study_dir / "files"
-    files_dir.mkdir(parents=True, exist_ok=True)
-    base_parent = ds["_paths"][0].parent
-    for src in ds["_paths"]:
-        try:
-            rel = src.relative_to(base_parent)
-        except ValueError:
-            rel = Path(src.name)
-        dst = confine_path(files_dir, rel)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        store.add_file(
-            study["id"],
-            str(rel).replace("\\", "/"),
-            dst,
-            src.suffix.lower().lstrip("."),
-            dst.stat().st_size,
-            sha256_file(dst),
-        )
+    _copy_dataset_files_to_study(study["id"], ds, study_dir)
     audit = audit_study_workspace(study_dir)
     store.update_study(
         study["id"],
@@ -148,10 +162,13 @@ def _auto_seed_initial_study() -> None:
 
 @app.on_event("startup")
 def _on_startup_seed() -> None:
-    try:
-        _auto_seed_initial_study()
-    except Exception:
-        pass
+    def _bg_seed() -> None:
+        try:
+            _auto_seed_initial_study()
+        except Exception:
+            pass
+
+    threading.Thread(target=_bg_seed, daemon=True, name="petroflow-startup-seed").start()
 
 
 @app.middleware("http")
@@ -341,27 +358,31 @@ def me(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 def _load_public_datasets() -> list[dict[str, Any]]:
     ds_root = settings.DATASETS_DIR
+    new_ds_root = ds_root.parent / "New dataset"
     catalog: list[dict[str, Any]] = []
 
     specs = [
         {
             "id": "volve_excel",
-            "name": "Equinor Volve Field — Daily Production (Excel)",
+            "name": "Equinor Volve Field — Daily Production & Wireline Logs",
             "field_name": "Volve Field (North Sea, Norway)",
-            "kind": "Excel (.xlsx) Production History",
-            "description": "Real 2008–2016 daily production & injection history from Equinor Volve offshore oil field.",
+            "kind": "Excel (.xlsx) + Wireline Logs (.las)",
+            "description": "Real 2007–2016 daily production history plus Volve/North Sea composite LAS 2.0 well logs (15/9-F-11A, 15/9-19 SR).",
             "licence": "Equinor Open Data Licence",
             "paths": [ds_root / "volve" / "Volve_production_data.xlsx", ds_root / "volve" / "volve_monthly_production.csv"],
+            "extra_paths": [ds_root / "las"],
+            "base_dir": None,
             "unit_system": "METRIC",
         },
         {
             "id": "opm_spe9",
             "name": "SPE9 Waterflood Benchmark (26 Wells, 9,000 Cells)",
             "field_name": "SPE9 Comparative Project",
-            "kind": "ECLIPSE / OPM .DATA + .INC",
-            "description": "Classic 24×25×15 dipping waterflood benchmark with 25 producers and 1 injector.",
+            "kind": "ECLIPSE / OPM .DATA + .GRDECL + .INC",
+            "description": "Classic 24×25×15 dipping corner-point waterflood benchmark with 25 producers and 1 injector.",
             "licence": "ODbL 1.0 / DbCL 1.0 (OPM/opm-data)",
             "paths": [ds_root / "opm" / "spe9"],
+            "base_dir": ds_root / "opm" / "spe9",
             "unit_system": "FIELD",
         },
         {
@@ -369,19 +390,47 @@ def _load_public_datasets() -> list[dict[str, Any]]:
             "name": "SPE1 Black-Oil Gas Injection Benchmark",
             "field_name": "SPE1 Comparative Project",
             "kind": "ECLIPSE / OPM .DATA",
-            "description": "Fast 10×10×3 3-layer black-oil benchmark deck from OPM/opm-data.",
+            "description": "Fast 10×10×3 3-layer black-oil gas-injection benchmark deck (Odeh 1981) from OPM/opm-data.",
             "licence": "ODbL 1.0 / DbCL 1.0 (OPM/opm-data)",
             "paths": [ds_root / "opm" / "spe1"],
+            "base_dir": ds_root / "opm" / "spe1",
             "unit_system": "FIELD",
         },
         {
             "id": "opm_norne",
             "name": "Norne Real-Field Norwegian Sea Model",
             "field_name": "Norne Field (Norwegian Sea)",
-            "kind": "ECLIPSE / OPM .DATA + .INC",
-            "description": "Real faulted corner-point reservoir model with heterogeneous permeability.",
-            "licence": "ODbL 1.0 / DbCL 1.0 (OPM/opm-data)",
+            "kind": "ECLIPSE / OPM .DATA + 57 INCLUDEs",
+            "description": "Full-field 46×112×22 faulted corner-point reservoir model with real permeability, faults, PVT & VFP tables.",
+            "licence": "Norne Benchmark Case Open Licence (Equinor/NTNU/OPM)",
             "paths": [ds_root / "opm" / "norne"],
+            "base_dir": ds_root / "opm" / "norne",
+            "unit_system": "METRIC",
+        },
+        {
+            "id": "egg_model",
+            "name": "TU Delft Egg Model — 3D Channelized Waterflood",
+            "field_name": "Egg Model (TU Delft Benchmark)",
+            "kind": "ECLIPSE .DATA + Permeability/ACTNUM .INC",
+            "description": "60×60×7 channelized fluvial 3D reservoir benchmark with 8 water injectors and 4 oil producers.",
+            "licence": "4TU.ResearchData Open Academic Licence",
+            "paths": [new_ds_root / "01_Egg_Model_3D_Waterflood"],
+            "base_dir": new_ds_root / "01_Egg_Model_3D_Waterflood",
+            "unit_system": "METRIC",
+        },
+        {
+            "id": "draugen_north_sea",
+            "name": "Draugen North Sea — 33-Year Production & NLOG LAS Logs",
+            "field_name": "Draugen / Dutch North Sea",
+            "kind": "Production (.csv/.xlsx) + 3 Wireline Logs (.las)",
+            "description": "33-year Norwegian Offshore Directorate (SODIR) production history paired with 3 NLOG Dutch North Sea LAS well logs.",
+            "licence": "NLOD (SODIR) + CC-BY (TNO/NLOG)",
+            "paths": [
+                new_ds_root / "03_Draugen_North_Sea_Production" / "Draugen_SODIR_monthly_production.csv",
+                new_ds_root / "03_Draugen_North_Sea_Production" / "Draugen_SODIR_monthly_production.xlsx",
+            ],
+            "extra_paths": [new_ds_root / "02_Dutch_North_Sea_LAS_Logs"],
+            "base_dir": None,
             "unit_system": "METRIC",
         },
     ]
@@ -393,11 +442,16 @@ def _load_public_datasets() -> list[dict[str, Any]]:
                 found.append(p)
                 break
             if p.is_dir():
-                files = [f for f in p.rglob("*") if f.is_file()]
+                files = sorted(f for f in p.rglob("*") if f.is_file())
                 if files:
                     found.extend(files)
                     break
         if found:
+            for ep in sp.get("extra_paths", []):
+                if ep.is_file():
+                    found.append(ep)
+                elif ep.is_dir():
+                    found.extend(sorted(f for f in ep.rglob("*") if f.is_file()))
             total_bytes = sum(f.stat().st_size for f in found)
             catalog.append({
                 "id": sp["id"],
@@ -411,13 +465,14 @@ def _load_public_datasets() -> list[dict[str, Any]]:
                 "size_bytes": total_bytes,
                 "available": True,
                 "_paths": found,
+                "_base_dir": sp.get("base_dir"),
             })
     return catalog
 
 
 @app.get("/api/v1/datasets")
 def list_public_datasets() -> dict[str, Any]:
-    items = [{k: v for k, v in d.items() if k != "_paths"} for d in _load_public_datasets()]
+    items = [{k: v for k, v in d.items() if not k.startswith("_")} for d in _load_public_datasets()]
     return {"datasets": items}
 
 
@@ -452,27 +507,7 @@ def create_study_from_dataset(req: FromDatasetReq, user: dict[str, Any] = Depend
         unit_system=ds["unit_system"],
     )
     study_dir = settings.studies_dir / study["id"]
-    files_dir = study_dir / "files"
-    files_dir.mkdir(parents=True, exist_ok=True)
-
-    # Copy dataset files into study sandbox preserving relative structure
-    base_parent = ds["_paths"][0].parent
-    for src in ds["_paths"]:
-        try:
-            rel = src.relative_to(base_parent)
-        except ValueError:
-            rel = Path(src.name)
-        dst = confine_path(files_dir, rel)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        store.add_file(
-            study["id"],
-            str(rel).replace("\\", "/"),
-            dst,
-            src.suffix.lower().lstrip("."),
-            dst.stat().st_size,
-            sha256_file(dst),
-        )
+    _copy_dataset_files_to_study(study["id"], ds, study_dir)
 
     audit = audit_study_workspace(study_dir)
     study = store.update_study(
