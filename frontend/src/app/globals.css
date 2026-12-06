@@ -119,6 +119,19 @@
   color: #F2F4F8;
 }
 
+/* Avoid expensive per-frame backdrop Gaussian readbacks over live 3D WebGL on mobile GPUs */
+@media (pointer: coarse), (max-width: 768px) {
+  .pf-glass {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .pf-glass-dark {
+    background-color: rgba(12, 12, 15, 0.93);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 .pf-btn-primary {
   background-color: var(--c-flow);
   color: var(--c-on-flow);
