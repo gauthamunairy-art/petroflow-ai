@@ -23,6 +23,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { ScreenSlug, usePFStore } from '@/lib/pfStore';
+import { api } from '@/lib/v2api';
 import { StrataLogo } from './StrataLogo';
 import { AgentPanel } from './AgentPanel';
 import { CommandPalette } from './CommandPalette';
@@ -86,10 +87,80 @@ export function PetroFlowShell({
 
   const [studyMenuOpen, setStudyMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [opmBusy, setOpmBusy] = useState(false);
+  const [opmErr, setOpmErr] = useState<string | null>(null);
+  const [opmJobState, setOpmJobState] = useState<{
+    status: string;
+    actions_url?: string;
+    error?: string;
+  } | null>(null);
 
   useEffect(() => {
     bootstrapBackend();
   }, [bootstrapBackend]);
+
+  // Sync OPM job state from activeStudy and poll while DISPATCHED / QUEUED / IN_PROGRESS
+  const studyOpmJob = (activeStudy?.results as Record<string, any> | undefined)?.opm_job;
+  useEffect(() => {
+    setOpmErr(null);
+    if (studyOpmJob) {
+      setOpmJobState({
+        status: studyOpmJob.status,
+        actions_url: studyOpmJob.actions_url,
+        error: studyOpmJob.error,
+      });
+    } else {
+      setOpmJobState(null);
+    }
+  }, [activeStudyId, studyOpmJob?.status, studyOpmJob?.actions_url, studyOpmJob?.error]);
+
+  useEffect(() => {
+    if (!activeStudyId || !opmJobState) return;
+    if (!['DISPATCHED', 'QUEUED', 'IN_PROGRESS'].includes(opmJobState.status)) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await api.getOpmStatus(activeStudyId);
+        if (res.opm_job) {
+          setOpmJobState({
+            status: res.opm_job.status,
+            actions_url: res.opm_job.actions_url,
+            error: res.opm_job.error,
+          });
+          if (res.opm_job.status === 'COMPLETED' || res.solver_tier === 'opm_flow_verified') {
+            await selectStudy(activeStudyId);
+          }
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [activeStudyId, opmJobState?.status, selectStudy]);
+
+  const handleRunOpmFlow = async () => {
+    if (!activeStudyId || opmBusy) return;
+    setOpmBusy(true);
+    setOpmErr(null);
+    try {
+      const res = await api.runOpmGithub(activeStudyId);
+      setOpmJobState({
+        status: res.opm_job.status,
+        actions_url: res.opm_job.actions_url,
+      });
+    } catch (e) {
+      setOpmErr(e instanceof Error ? e.message : 'OPM Flow dispatch failed');
+    } finally {
+      setOpmBusy(false);
+    }
+  };
+
+  const hasEclipseDeck =
+    activeStudy?.data_kind === 'eclipse_deck' || activeStudy?.data_kind === 'hybrid_deck_and_production';
+  const isOpmVerified =
+    activeStudy?.solver_tier === 'simulator' || activeStudy?.solver_tier === 'opm_flow_verified';
+  const isOpmRunning = Boolean(
+    opmJobState && ['DISPATCHED', 'QUEUED', 'IN_PROGRESS'].includes(opmJobState.status)
+  );
 
   const handleToggleStudyMenu = () => {
     const next = !studyMenuOpen;
@@ -310,21 +381,60 @@ export function PetroFlowShell({
             <Link
               href="/workspace/history-match"
               className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel px-2.5 py-0.5 font-mono text-[10px] text-ink hover:border-flow transition-colors shrink-0"
-              title="Built-in 2-Phase TPFA-IMPES Screening Proxy (validated against 6 analytical benchmarks). Switch to Docker/GitHub Actions OPM Flow for full black-oil physics."
+              title="Built-in 2-Phase TPFA-IMPES Screening Proxy (validated against 6 analytical benchmarks). Click Run OPM Flow to verify on full black-oil OPM Flow via GitHub Actions."
             >
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  activeStudy.solver_tier === 'simulator' || activeStudy.solver_tier === 'opm_flow_verified'
-                    ? 'bg-emerald-400'
-                    : 'bg-gold'
-                }`}
+                className={`h-1.5 w-1.5 rounded-full ${isOpmVerified ? 'bg-emerald-400' : 'bg-gold'}`}
               />
               <span>
-                {activeStudy.solver_tier === 'simulator' || activeStudy.solver_tier === 'opm_flow_verified'
-                  ? 'OPM Flow Verified'
-                  : '2-Phase Screening Proxy · Not OPM Flow'}
+                {isOpmVerified ? 'OPM Flow Verified' : '2-Phase Screening Proxy · Not OPM Flow'}
               </span>
             </Link>
+
+            {hasEclipseDeck && !isOpmVerified && (
+              isOpmRunning ? (
+                <a
+                  href={opmJobState?.actions_url || 'https://github.com/gauthamunairy-art/petroflow-ai/actions'}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-flow/60 bg-raised px-2.5 py-0.5 font-mono text-[10px] text-flow-soft hover:border-flow shrink-0"
+                  title="OPM Flow is running on GitHub Actions Ubuntu 24.04 runner — click to inspect live logs"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-flow pf-breathe" />
+                  <span>OPM {opmJobState?.status === 'IN_PROGRESS' ? 'Running' : 'Queued'} ↗</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled={opmBusy || !backendOnline}
+                  onClick={handleRunOpmFlow}
+                  className="inline-flex items-center gap-1 rounded-full border border-flow/50 bg-flow/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-flow-soft hover:bg-flow hover:text-on-flow transition-colors disabled:opacity-45 shrink-0"
+                  title="Dispatch full-physics C++ OPM Flow on the Free GitHub Actions Ubuntu 24.04 runner (SPE1, SPE9, Egg, Norne, or uploaded .DATA deck)"
+                >
+                  <span>{opmBusy ? 'Dispatching...' : '▶ Run OPM Flow'}</span>
+                </button>
+              )
+            )}
+
+            {isOpmVerified && opmJobState?.actions_url && (
+              <a
+                href={opmJobState.actions_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300 hover:opacity-90 shrink-0"
+              >
+                OPM Log ↗
+              </a>
+            )}
+
+            {opmErr && (
+              <span
+                className="inline-block truncate max-w-[320px] font-mono text-[10px] text-amber-300"
+                title={opmErr}
+              >
+                {opmErr}
+              </span>
+            )}
 
             {activeStudy.results?.init_qc && (
               <span

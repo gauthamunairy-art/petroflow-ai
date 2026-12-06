@@ -791,6 +791,30 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(opts || { n_ensemble: 14, n_assim: 4, seed: 42 }),
     }),
+  runOpmGithub: (studyId: string) =>
+    req<{
+      opm_job: {
+        run_id: string;
+        status: string;
+        repo: string;
+        actions_url: string;
+        dispatched_at: number;
+      };
+    }>(`/api/v1/studies/${studyId}/opm-run`, { method: 'POST' }),
+  getOpmStatus: (studyId: string) =>
+    req<{
+      opm_job: {
+        run_id: string;
+        status: string;
+        repo?: string;
+        actions_url?: string;
+        github_run_id?: number;
+        error?: string;
+        opm_version?: string;
+      } | null;
+      solver_tier?: string;
+      opm_configured: boolean;
+    }>(`/api/v1/studies/${studyId}/opm-status`),
 };
 
 // Unit display converters (backend canonical: sm3, sm3/d, bar, mmusd)

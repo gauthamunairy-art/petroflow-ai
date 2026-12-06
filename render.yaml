@@ -28,3 +28,9 @@ services:
         value: https://petroflow-ai.vercel.app,http://localhost:3000
       - key: CORS_ORIGIN_REGEX
         value: ^https://petroflow-ai[a-z0-9-]*\.vercel\.app$
+      - key: GH_ENGINE_REPO
+        value: gauthamunairy-art/petroflow-ai
+      - key: PUBLIC_API_BASE_URL
+        value: https://petroflow-ai-api.onrender.com
+      - key: GH_DISPATCH_TOKEN
+        sync: false

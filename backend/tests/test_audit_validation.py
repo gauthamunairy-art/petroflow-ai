@@ -288,3 +288,60 @@ def test_zip_bundle_upload_and_history_match_endpoint():
         assert hm_r.json()["history_match"]["has_observed_history"] is True
     finally:
         tc.delete(f"/api/v1/studies/{sid}")
+
+
+def test_opm_github_deck_download_and_callback_hmac():
+    from fastapi.testclient import TestClient
+    from petroflow.api.app import _opm_hmac, app
+
+    tc = TestClient(app)
+    r = tc.post("/api/v1/studies", json={"name": "OPM Callback Test", "field_name": "SPE1", "unit_system": "FIELD"})
+    assert r.status_code == 200
+    sid = r.json()["study"]["id"]
+    run_id = "opm_test1234"
+    try:
+        # Reject bad HMAC signature on callback
+        bad = tc.post("/api/v1/opm/callback", json={"study_id": sid, "run_id": run_id}, headers={"X-PetroFlow-Signature": "bad"})
+        assert bad.status_code == 401
+
+        # Valid HMAC callback upgrades solver_tier -> opm_flow_verified and computes real NPV
+        sig = _opm_hmac("callback", sid, run_id)
+        cb_payload = {
+            "study_id": sid,
+            "run_id": run_id,
+            "github_run_id": 999999,
+            "github_run_url": "https://github.com/gauthamunairy-art/petroflow-ai/actions/runs/999999",
+            "solver_tier": "opm_flow_verified",
+            "solver_name": "flow 2024.10 (Full-Physics Black-Oil · GitHub Actions)",
+            "opm_version": "flow 2024.10",
+            "converged": True,
+            "prt_diagnostics": {"converged": True, "warnings_count": 0, "errors_count": 0, "report_steps": 10},
+            "metrics": {
+                "ooip_sm3": 5_000_000.0,
+                "cum_oil_sm3": 1_200_000.0,
+                "recovery_factor": 0.24,
+                "final_water_cut": 0.15,
+                "initial_pressure_bar": 330.0,
+                "final_pressure_bar": 240.0,
+            },
+            "timeseries": {
+                "days": [0.0, 365.0, 730.0, 1095.0],
+                "oil_rate_sm3d": [1500.0, 1400.0, 1100.0, 800.0],
+                "water_rate_sm3d": [0.0, 50.0, 120.0, 180.0],
+                "gas_rate_sm3d": [150000.0, 180000.0, 210000.0, 230000.0],
+                "water_inj_rate_sm3d": [0.0, 0.0, 0.0, 0.0],
+                "water_cut": [0.0, 0.03, 0.10, 0.18],
+                "avg_pressure_bar": [330.0, 305.0, 275.0, 240.0],
+                "cum_oil_sm3": [0.0, 520000.0, 960000.0, 1200000.0],
+            },
+        }
+        ok = tc.post("/api/v1/opm/callback", json=cb_payload, headers={"X-PetroFlow-Signature": sig})
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["solver_tier"] == "opm_flow_verified"
+
+        st = tc.get(f"/api/v1/studies/{sid}").json()["study"]
+        assert st["solver_tier"] == "opm_flow_verified"
+        assert st["summary"]["solver_tier"] == "opm_flow_verified"
+        assert st["summary"]["npv_mmusd"] > 0
+    finally:
+        tc.delete(f"/api/v1/studies/{sid}")

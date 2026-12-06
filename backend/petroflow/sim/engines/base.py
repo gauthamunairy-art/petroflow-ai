@@ -91,28 +91,89 @@ class GithubActionsEngine:
     name: str = "opm_github_actions"
     tier: EngineTier = "simulator"
 
-    def __init__(self) -> None:
-        self.repo = os.environ.get("GH_ENGINE_REPO", "")
-        self.token = os.environ.get("GH_DISPATCH_TOKEN", "")
+    def __init__(self, repo: str | None = None, token: str | None = None) -> None:
+        from petroflow.core.config import settings
+
+        self.repo = (repo or settings.GH_ENGINE_REPO or os.environ.get("GH_ENGINE_REPO", "")).strip()
+        self.token = (token or settings.GH_DISPATCH_TOKEN or os.environ.get("GH_DISPATCH_TOKEN", "")).strip()
 
     def is_available(self) -> bool:
         return bool(self.repo and self.token)
 
-    def dispatch(self, case_path: str, run_id: str, ref: str = "main") -> dict[str, Any]:
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+    def dispatch(
+        self,
+        *,
+        study_id: str,
+        run_id: str,
+        case_path: str = "",
+        deck_url: str = "",
+        callback_url: str = "",
+        callback_token: str = "",
+        ref: str = "main",
+    ) -> dict[str, Any]:
         if not self.is_available():
-            raise RuntimeError("GH_ENGINE_REPO and GH_DISPATCH_TOKEN env vars are required for GitHub Actions OPM dispatch.")
+            raise RuntimeError(
+                "GH_ENGINE_REPO and GH_DISPATCH_TOKEN env vars are required for GitHub Actions OPM dispatch."
+            )
         r = httpx.post(
             f"https://api.github.com/repos/{self.repo}/actions/workflows/opm-run.yml/dispatches",
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
+            headers=self._headers(),
+            json={
+                "ref": ref,
+                "inputs": {
+                    "study_id": study_id,
+                    "run_id": run_id,
+                    "case_path": case_path,
+                    "deck_url": deck_url,
+                    "callback_url": callback_url,
+                    "callback_token": callback_token,
+                },
             },
-            json={"ref": ref, "inputs": {"case_path": case_path, "run_id": run_id}},
             timeout=25.0,
         )
         r.raise_for_status()
-        return {"dispatched": True, "run_id": run_id, "repo": self.repo, "tier": self.tier}
+        return {
+            "dispatched": True,
+            "run_id": run_id,
+            "study_id": study_id,
+            "repo": self.repo,
+            "tier": self.tier,
+            "actions_url": f"https://github.com/{self.repo}/actions/workflows/opm-run.yml",
+        }
+
+    def get_run_status(self, run_id: str) -> dict[str, Any] | None:
+        """Query GitHub Actions workflow runs for `opm-<run_id>`."""
+        if not self.is_available():
+            return None
+        try:
+            r = httpx.get(
+                f"https://api.github.com/repos/{self.repo}/actions/workflows/opm-run.yml/runs",
+                headers=self._headers(),
+                params={"per_page": 12},
+                timeout=15.0,
+            )
+            if r.status_code != 200:
+                return None
+            target = f"opm-{run_id}"
+            for run in r.json().get("workflow_runs") or []:
+                if run.get("name") == target or run.get("display_title") == target:
+                    return {
+                        "github_run_id": run.get("id"),
+                        "status": run.get("status"),  # queued | in_progress | completed
+                        "conclusion": run.get("conclusion"),  # success | failure | cancelled | None
+                        "html_url": run.get("html_url"),
+                        "updated_at": run.get("updated_at"),
+                    }
+        except Exception:
+            return None
+        return None
 
     def describe(self) -> dict[str, Any]:
         return {

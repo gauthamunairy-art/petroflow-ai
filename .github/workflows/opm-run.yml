@@ -2,13 +2,33 @@ name: opm-run
 on:
   workflow_dispatch:
     inputs:
-      case_path:
-        description: "Path to ECLIPSE .DATA file inside repository"
+      study_id:
+        description: "PetroFlow Study ID"
         required: true
         type: string
       run_id:
-        description: "Unique PetroFlow run ID"
+        description: "Unique PetroFlow OPM Run ID"
         required: true
+        type: string
+      case_path:
+        description: "Optional repo/dataset path to .DATA deck (e.g. datasets/opm/spe1/SPE1CASE1.DATA)"
+        required: false
+        default: ""
+        type: string
+      deck_url:
+        description: "Optional signed Render backend URL to download study deck ZIP"
+        required: false
+        default: ""
+        type: string
+      callback_url:
+        description: "Optional Render backend callback URL to receive verified OPM JSON results"
+        required: false
+        default: ""
+        type: string
+      callback_token:
+        description: "Optional short-lived HMAC callback signature token"
+        required: false
+        default: ""
         type: string
 
 run-name: "opm-${{ inputs.run_id }}"
@@ -16,28 +36,139 @@ run-name: "opm-${{ inputs.run_id }}"
 jobs:
   flow:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Install OPM Flow (Ubuntu 24.04 PPA)
+
+      - name: Install OPM Flow & Python Summary Reader (Ubuntu 24.04 PPA)
         run: |
           sudo apt-add-repository -y ppa:opm/ppa
           sudo apt-get update
-          sudo apt-get install -y libopm-simulators-bin
+          sudo apt-get install -y --no-install-recommends libopm-simulators-bin python3-opm-common unzip curl
           flow --version
-      - name: Run OPM Flow Simulation
+
+      - name: Prepare ECLIPSE / OPM Deck Workspace
+        id: prep
+        env:
+          DECK_URL: ${{ inputs.deck_url }}
+          CASE_PATH: ${{ inputs.case_path }}
+          RUN_ID: ${{ inputs.run_id }}
         run: |
-          mkdir -p "out/${{ inputs.run_id }}"
-          cp -r "$(dirname '${{ inputs.case_path }}')"/. "out/${{ inputs.run_id }}/"
-          cd "out/${{ inputs.run_id }}"
-          flow "$(basename '${{ inputs.case_path }}')" --output-dir=OUT || echo "flow exit code $?"
-      - name: Upload OPM Summary & Log Artifacts
+          set -e
+          WORKDIR="$GITHUB_WORKSPACE/opm_work/$RUN_ID"
+          mkdir -p "$WORKDIR"
+
+          if [ -n "$DECK_URL" ]; then
+            echo "Downloading study deck bundle from Render backend..."
+            curl -fSL --retry 4 --retry-delay 8 --max-time 90 "$DECK_URL" -o "$WORKDIR/deck.zip"
+            unzip -oq "$WORKDIR/deck.zip" -d "$WORKDIR"
+            rm -f "$WORKDIR/deck.zip"
+          elif [ -n "$CASE_PATH" ]; then
+            if [ ! -f "$CASE_PATH" ]; then
+              echo "Fetching bundled OPM datasets..."
+              python3 scripts/fetch_datasets.py --out datasets
+            fi
+            cp -r "$(dirname "$CASE_PATH")"/. "$WORKDIR/"
+          else
+            echo "No deck_url or case_path provided" >&2
+            exit 1
+          fi
+
+          # Locate the primary .DATA master deck (contains RUNSPEC/SCHEDULE)
+          DECK_FILE=$(python3 - "$WORKDIR" <<'PY'
+          import sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          decks = sorted(root.rglob("*.DATA")) + sorted(root.rglob("*.data"))
+          if not decks:
+              sys.exit(1)
+          def score(p: Path):
+              head = p.read_text(encoding="utf-8", errors="ignore")[:10000].upper()
+              return (sum(1 for k in ("RUNSPEC", "GRID", "PROPS", "SOLUTION", "SCHEDULE") if k in head), p.stat().st_size)
+          best = max(decks, key=score)
+          print(str(best.resolve()))
+          PY
+          )
+          echo "Resolved master deck: $DECK_FILE"
+          echo "deck_file=$DECK_FILE" >> "$GITHUB_OUTPUT"
+          echo "deck_dir=$(dirname "$DECK_FILE")" >> "$GITHUB_OUTPUT"
+          echo "deck_name=$(basename "$DECK_FILE")" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure Field Summary Vectors Exist
+        env:
+          DECK_FILE: ${{ steps.prep.outputs.deck_file }}
+        run: |
+          python3 - "$DECK_FILE" <<'PY'
+          import re, sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          txt = p.read_text(encoding="utf-8", errors="ignore")
+          up = txt.upper()
+          needed = ["FOPR", "FWPR", "FGPR", "FWIR", "FOPT", "FWCT", "FPR", "FOIP"]
+          missing = [k for k in needed if not re.search(rf"(?m)^\s*{k}\b", up)]
+          if missing:
+              block = "\n-- PetroFlow Auto-Added Field Summary Vectors\n" + "\n".join(missing) + "\n"
+              m_sum = re.search(r"(?im)^\s*SUMMARY\b", txt)
+              m_sch = re.search(r"(?im)^\s*SCHEDULE\b", txt)
+              if m_sum:
+                  pos = m_sum.end()
+                  txt = txt[:pos] + block + txt[pos:]
+              elif m_sch:
+                  pos = m_sch.start()
+                  txt = txt[:pos] + "\nSUMMARY" + block + "\n" + txt[pos:]
+              p.write_text(txt, encoding="utf-8")
+              print("Injected summary keywords:", missing)
+          else:
+              print("All core field summary vectors already present.")
+          PY
+
+      - name: Run Full-Physics OPM Flow Simulation
+        id: sim
+        env:
+          DECK_DIR: ${{ steps.prep.outputs.deck_dir }}
+          DECK_NAME: ${{ steps.prep.outputs.deck_name }}
+        run: |
+          cd "$DECK_DIR"
+          mkdir -p OUT
+          set +e
+          flow --threads-per-process=2 --output-dir=OUT "$DECK_NAME"
+          EC=$?
+          set -e
+          echo "exit_code=$EC" >> "$GITHUB_OUTPUT"
+          echo "OPM Flow finished with exit code $EC"
+          ls -lh OUT/
+
+      - name: Extract Verified OPM Results & POST Callback to Render
+        env:
+          DECK_DIR: ${{ steps.prep.outputs.deck_dir }}
+          DECK_FILE: ${{ steps.prep.outputs.deck_file }}
+          EXIT_CODE: ${{ steps.sim.outputs.exit_code }}
+          STUDY_ID: ${{ inputs.study_id }}
+          RUN_ID: ${{ inputs.run_id }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          CALLBACK_TOKEN: ${{ inputs.callback_token }}
+          GH_RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          python3 scripts/extract_opm_results.py \
+            --out-dir "$DECK_DIR/OUT" \
+            --deck-path "$DECK_FILE" \
+            --study-id "$STUDY_ID" \
+            --run-id "$RUN_ID" \
+            --exit-code "$EXIT_CODE" \
+            --github-run-id "${{ github.run_id }}" \
+            --github-run-url "$GH_RUN_URL" \
+            --output-json "$DECK_DIR/OUT/opm_results.json" \
+            --callback-url "$CALLBACK_URL" \
+            --callback-token "$CALLBACK_TOKEN"
+
+      - name: Upload OPM Summary, Log & JSON Artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: "opm-${{ inputs.run_id }}"
           path: |
-            out/${{ inputs.run_id }}/OUT/*.SMSPEC
-            out/${{ inputs.run_id }}/OUT/*.UNSMRY
-            out/${{ inputs.run_id }}/OUT/*.PRT
-            out/${{ inputs.run_id }}/OUT/*.DBG
+            ${{ steps.prep.outputs.deck_dir }}/OUT/*.SMSPEC
+            ${{ steps.prep.outputs.deck_dir }}/OUT/*.UNSMRY
+            ${{ steps.prep.outputs.deck_dir }}/OUT/*.PRT
+            ${{ steps.prep.outputs.deck_dir }}/OUT/opm_results.json
           retention-days: 7

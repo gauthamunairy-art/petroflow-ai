@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     OPM_FLOW_BIN: str = ""  # path to native `flow`; empty = auto-detect
     OPM_DOCKER_IMAGE: str = "openporousmedia/opmreleases:latest"
     OPM_TIMEOUT_SECONDS: int = Field(default=3600, ge=30)
+    GH_ENGINE_REPO: str = "gauthamunairy-art/petroflow-ai"
+    GH_DISPATCH_TOKEN: str = ""
+    OPM_CALLBACK_SECRET: str = ""
+    PUBLIC_API_BASE_URL: str = ""
 
     # --- AI (OpenAI-compatible endpoint; NVIDIA NIM by default) ---------------------
     LLM_BASE_URL: str = ""
@@ -101,6 +105,13 @@ class Settings(BaseSettings):
         if self.WORKERS:
             return self.WORKERS
         return max(1, (os.cpu_count() or 2) - 1)
+
+    @property
+    def opm_signing_key(self) -> bytes:
+        raw = self.OPM_CALLBACK_SECRET or self.GH_DISPATCH_TOKEN
+        if raw:
+            return raw.encode("utf-8")
+        return self.session_secret
 
     @property
     def studies_dir(self) -> Path:
