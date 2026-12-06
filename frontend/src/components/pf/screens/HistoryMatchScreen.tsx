@@ -296,6 +296,10 @@ export function HistoryMatchScreen() {
   const hmStatus = hm?.status || 'NO_HISTORY_DATA';
   const hmGates: any[] = hm?.gates?.gates || [];
   const hmParams: any[] = hm?.parameters || [];
+  const streamMisfits: Record<string, number> = hm?.stream_misfits || {};
+  const perWellMatch: any[] = hm?.per_well_match || [];
+  const sensitivityRes = (activeStudy?.results as Record<string, any> | undefined)?.sensitivity;
+  const sensRanking: any[] = sensitivityRes?.ranking || [];
 
   // Compact clutter-free gate card presentation
   const cleanGateCards = useMemo(() => {
@@ -530,6 +534,64 @@ export function HistoryMatchScreen() {
                 </div>
               </div>
             )}
+
+            {/* Phase 3 & 7 P0: Per-Stream Misfit Breakdown & Per-Well History-Match Small Multiples */}
+            {(Object.keys(streamMisfits).length > 0 || perWellMatch.length > 0) && (
+              <div className="pf-card p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-[13px] font-semibold text-ink">Per-Stream &amp; Per-Well Misfit Breakdown</h2>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {Object.entries(streamMisfits).map(([sname, val]) => (
+                      <span
+                        key={sname}
+                        className="rounded-full border border-line bg-raised px-2.5 py-0.5 font-mono text-[10px] text-ink"
+                      >
+                        {sname.replace('field_', '')}: <strong className={val <= 1.5 ? 'text-emerald-400' : 'text-amber-300'}>{val}σ</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                {perWellMatch.length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-2.5">
+                    {perWellMatch.slice(0, 12).map((w) => {
+                      const highErr = Number(w.nrms_misfit) > 2.0;
+                      const maxObs = Math.max(1, ...((w.obs_oil_sm3d || []) as number[]));
+                      const maxSim = Math.max(1, ...((w.sim_oil_sm3d || []) as number[]));
+                      const peak = Math.max(maxObs, maxSim);
+                      const pts = (w.sim_oil_sm3d || []).map((v: number, i: number, arr: number[]) => {
+                        const x = (i / Math.max(arr.length - 1, 1)) * 100;
+                        const y = 32 - (v / peak) * 28;
+                        return `${x.toFixed(1)},${y.toFixed(1)}`;
+                      });
+                      const obsPts = (w.obs_oil_sm3d || []).map((v: number, i: number, arr: number[]) => ({
+                        x: (i / Math.max(arr.length - 1, 1)) * 100,
+                        y: 32 - (v / peak) * 28,
+                      }));
+                      return (
+                        <div
+                          key={w.well}
+                          className={`rounded-[10px] border p-2.5 space-y-1.5 ${
+                            highErr ? 'border-amber-500/40 bg-amber-500/5' : 'border-line bg-basin/60'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 text-[11px] font-mono">
+                            <span className="font-semibold text-ink truncate">{w.well}</span>
+                            <span className={highErr ? 'text-amber-300 font-semibold' : 'text-emerald-400'}>{w.nrms_misfit}σ</span>
+                          </div>
+                          <svg viewBox="0 0 100 34" className="w-full h-9 overflow-visible">
+                            <polyline fill="none" stroke="var(--c-flow)" strokeWidth="1.8" points={pts.join(' ')} />
+                            {obsPts.map((pt: { x: number; y: number }, i: number) => (
+                              <circle key={i} cx={pt.x} cy={pt.y} r="1.7" fill="var(--c-gold)" />
+                            ))}
+                          </svg>
+                          <div className="text-[9.5px] font-mono text-slate">Share: {w.oil_share_pct}%</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -580,9 +642,33 @@ export function HistoryMatchScreen() {
           </div>
         )}
 
-        {/* TAB 3: Calibration Table + Analytical Validation Scorecard */}
+        {/* TAB 3: Calibration Table + Sensitivity Screening + Analytical Validation Scorecard */}
         {activeTab === 'validation' && (
           <div className="space-y-4">
+            {sensRanking.length > 0 && (
+              <div className="pf-card p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-[13px] font-semibold text-ink">Pre-HM Sensitivity Screening (LHS + SRC)</h2>
+                  <span className="text-[10.5px] font-mono text-slate">
+                    {sensitivityRes?.n_samples ?? 8} runs · Target: {sensitivityRes?.target}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {sensRanking.map((r) => (
+                    <div key={r.key} className="rounded-[10px] border border-line bg-basin/60 px-3 py-2 space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-ink truncate">{r.label}</span>
+                        <span className="font-mono font-semibold text-flow-soft">{r.importance_pct}%</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-raised overflow-hidden">
+                        <div className="h-full bg-flow" style={{ width: `${Math.min(100, r.importance_pct)}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {hmParams.length > 0 && (
               <div className="pf-card p-4 space-y-2.5">
                 <div className="flex items-center justify-between">

@@ -89,6 +89,7 @@ export function PetroFlowShell({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [opmBusy, setOpmBusy] = useState(false);
   const [opmErr, setOpmErr] = useState<string | null>(null);
+  const [opmConfirmOpen, setOpmConfirmOpen] = useState(false);
   const [opmJobState, setOpmJobState] = useState<{
     status: string;
     actions_url?: string;
@@ -98,6 +99,15 @@ export function PetroFlowShell({
   useEffect(() => {
     bootstrapBackend();
   }, [bootstrapBackend]);
+
+  // Free-tier server wake-up resilience (§18.8 #2): auto-retry when Render is waking from idle sleep
+  useEffect(() => {
+    if (backendOnline) return;
+    const wakeTimer = window.setInterval(() => {
+      bootstrapBackend();
+    }, 8000);
+    return () => window.clearInterval(wakeTimer);
+  }, [backendOnline, bootstrapBackend]);
 
   // Sync OPM job state from activeStudy and poll while DISPATCHED / QUEUED / IN_PROGRESS
   const studyOpmJob = (activeStudy?.results as Record<string, any> | undefined)?.opm_job;
@@ -137,12 +147,13 @@ export function PetroFlowShell({
     return () => window.clearInterval(timer);
   }, [activeStudyId, opmJobState?.status, selectStudy]);
 
-  const handleRunOpmFlow = async () => {
+  const handleRunOpmFlow = async (variant: 'base' | 'recommended' = 'base') => {
     if (!activeStudyId || opmBusy) return;
+    setOpmConfirmOpen(false);
     setOpmBusy(true);
     setOpmErr(null);
     try {
-      const res = await api.runOpmGithub(activeStudyId);
+      const res = await api.runOpmGithub(activeStudyId, variant);
       setOpmJobState({
         status: res.opm_job.status,
         actions_url: res.opm_job.actions_url,
@@ -407,9 +418,9 @@ export function PetroFlowShell({
                 <button
                   type="button"
                   disabled={opmBusy || !backendOnline}
-                  onClick={handleRunOpmFlow}
+                  onClick={() => setOpmConfirmOpen((v) => !v)}
                   className="inline-flex items-center gap-1 rounded-full border border-flow/50 bg-flow/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-flow-soft hover:bg-flow hover:text-on-flow transition-colors disabled:opacity-45 shrink-0"
-                  title="Dispatch full-physics C++ OPM Flow on the Free GitHub Actions Ubuntu 24.04 runner (SPE1, SPE9, Egg, Norne, or uploaded .DATA deck)"
+                  title="Dispatch full-physics C++ OPM Flow on the Free GitHub Actions Ubuntu 24.04 runner"
                 >
                   <span>{opmBusy ? 'Dispatching...' : '▶ Run OPM Flow'}</span>
                 </button>
@@ -480,6 +491,55 @@ export function PetroFlowShell({
               ⚠ {activeStudy.results?.proxy_applicability?.reasons?.[0]}
             </span>
           )}
+        </div>
+      )}
+
+      {/* Public-Repo Data Governance Banner before OPM Dispatch (§7.4 & Phase 0 #7) */}
+      {opmConfirmOpen && activeStudy && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-[11px] text-amber-200 shrink-0">
+          <span>
+            <strong>Public GitHub Actions Notice:</strong> OPM Flow runs in a public repository — workflow logs are public. Use public benchmark data only.
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleRunOpmFlow('base')}
+              className="rounded-full bg-flow px-3 py-1 font-mono text-[10px] font-semibold text-on-flow hover:opacity-90"
+            >
+              Run Base in OPM
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRunOpmFlow('recommended')}
+              className="rounded-full border border-flow bg-panel px-3 py-1 font-mono text-[10px] font-semibold text-flow-soft hover:bg-flow hover:text-on-flow"
+            >
+              Run Recommended in OPM
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpmConfirmOpen(false)}
+              className="text-[10px] text-slate hover:text-ink px-1.5"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Friendly Free-Tier Server Wake-Up Resilience Strip (§18.8 #2) */}
+      {!backendOnline && (
+        <div className="flex items-center justify-between gap-2 border-b border-line bg-raised/90 px-4 py-1.5 text-[11px] text-gold shrink-0">
+          <span className="inline-flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-gold pf-breathe" />
+            <span>Waking Render server (~30–60s on free tier) — retrying automatically...</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => bootstrapBackend()}
+            className="font-mono text-[10px] underline hover:text-ink"
+          >
+            Retry now
+          </button>
         </div>
       )}
 

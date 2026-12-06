@@ -18,6 +18,7 @@ from scipy.stats import qmc
 
 from petroflow.physics.economics import compute_cashflow_metrics, monte_carlo_and_tornado
 from petroflow.sim.fv_simulator import run_3d_simulation
+from petroflow.sim.surrogate import train_and_validate_surrogate
 
 
 def _rank_infill_locations(
@@ -192,6 +193,100 @@ def run_fdp_optimization(
 
     if stop_reason == "budget_reached" and no_improve_streak >= max(3, guided_run_count - 1):
         stop_reason = "convergence_plateau"
+
+    # 2b. Phase 4: Surrogate-Assisted Constrained Optimizer (240 surrogate trials + K-Fold Gate + Active Learning)
+    surrogate_report: dict[str, Any] = {
+        "status": "SKIPPED",
+        "gate_passed": False,
+        "surrogate_trials": 0,
+        "active_learning_rounds": 0,
+        "surrogate_vs_physics_err_pct": None,
+    }
+    if len(trial_log) >= 6:
+        X_tr = np.array([[t["bhp_scale_prod"], t["bhp_scale_inj"], float(t["n_new_wells"])] for t in trial_log], dtype=float)
+        y_tr = np.array([float(t["npv_mmusd"]) for t in trial_log], dtype=float)
+        gp_model, surr_val = train_and_validate_surrogate(X_tr, y_tr, r2_gate=0.65, rel_rmse_gate_pct=18.0)
+        surrogate_report = {**surr_val, "surrogate_trials": 0, "active_learning_rounds": 0, "surrogate_vs_physics_err_pct": None}
+
+        if gp_model is not None and surr_val.get("gate_passed"):
+            s_rng = np.random.default_rng(seed + 404)
+            n_surr_trials = 240
+            X_cand = np.column_stack([
+                s_rng.uniform(0.74, 1.04, size=n_surr_trials),
+                s_rng.uniform(0.96, 1.24, size=n_surr_trials),
+                s_rng.integers(0, min(3, max(1, len(candidates) + 1)), size=n_surr_trials).astype(float),
+            ])
+            mu_c, std_c = gp_model.predict(X_cand)
+            in_hull = gp_model.is_in_hull(X_cand)
+            # Constrained UCB / risk-adjusted surrogate score (penalize out-of-hull extrapolation)
+            scores = mu_c - risk_lambda * std_c - np.where(in_hull, 0.0, 50.0)
+            top_idx = int(np.argmax(scores))
+            cand_bp = round(float(X_cand[top_idx, 0]), 3)
+            cand_bi = round(float(X_cand[top_idx, 1]), 3)
+            cand_nw = int(round(float(X_cand[top_idx, 2])))
+            pred_npv = float(mu_c[top_idx])
+
+            # Verify top surrogate candidate in 3D physics solver (with 1 active-learning refinement if err > 10%)
+            for al_round in range(2):
+                if supervisor is not None and not supervisor.charge_sims(1):
+                    break
+                cand_extra: list[dict[str, Any]] = []
+                if cand_nw >= 1 and len(candidates) >= 1:
+                    c1 = candidates[0]
+                    cand_extra.append({
+                        "name": "SURR-P1", "type": "PRODUCER", "i": c1["i"], "j": c1["j"],
+                        "k1": 0, "k2": nz - 1,
+                        "bhp_bar": max(55.0, float(assumptions.get("min_bhp_bar", 100.0)) * cand_bp),
+                        "source": "surrogate_optimizer",
+                    })
+                if cand_nw >= 2 and len(candidates) >= 3:
+                    c2 = candidates[2]
+                    cand_extra.append({
+                        "name": "SURR-I1", "type": "INJECTOR", "i": c2["i"], "j": c2["j"],
+                        "k1": 0, "k2": nz - 1,
+                        "bhp_bar": float(assumptions.get("max_inj_bhp_bar", p_init * 1.25)) * cand_bi,
+                        "source": "surrogate_optimizer",
+                    })
+                sim_s = run_3d_simulation(
+                    grid, assumptions, years=horizon_years, n_steps=18, n_snapshots=3,
+                    extra_wells=cand_extra, bhp_scale_prod=cand_bp, bhp_scale_inj=cand_bi,
+                )
+                ts_s = sim_s["timeseries"]
+                econ_s = compute_cashflow_metrics(
+                    ts_s["days"], ts_s["oil_rate_sm3d"], ts_s["water_rate_sm3d"],
+                    ts_s["gas_rate_sm3d"], ts_s["water_inj_rate_sm3d"],
+                    n_new_wells=len(cand_extra), assumptions=assumptions,
+                )
+                true_npv = float(econ_s["npv_mmusd"])
+                err_pct = abs(pred_npv - true_npv) / max(abs(true_npv), 1.0) * 100.0
+                surrogate_report["surrogate_trials"] = n_surr_trials * (al_round + 1)
+                surrogate_report["active_learning_rounds"] = al_round + 1
+                surrogate_report["surrogate_vs_physics_err_pct"] = round(err_pct, 2)
+                if true_npv > best_npv + 0.05:
+                    best_npv = true_npv
+                    best_sim = sim_s
+                    best_econ = econ_s
+                    best_extra_wells = cand_extra
+                    best_controls = {"bhp_scale_prod": cand_bp, "bhp_scale_inj": cand_bi}
+                    convergence.append({
+                        "iter": len(convergence) + 1,
+                        "npv_mmusd": true_npv,
+                        "best_npv_mmusd": round(best_npv, 2),
+                        "label": f"GP Surrogate Verified ({cand_bp:.2f}/{cand_bi:.2f})",
+                        "method": "surrogate_verified",
+                    })
+                if err_pct <= 10.0 or al_round == 1:
+                    break
+                # Active learning: augment GP with verified point and re-search
+                X_tr = np.vstack([X_tr, [[cand_bp, cand_bi, float(cand_nw)]]])
+                y_tr = np.append(y_tr, true_npv)
+                gp_model.fit(X_tr, y_tr)
+                mu_c, std_c = gp_model.predict(X_cand)
+                top_idx = int(np.argmax(mu_c - risk_lambda * std_c))
+                cand_bp = round(float(X_cand[top_idx, 0]), 3)
+                cand_bi = round(float(X_cand[top_idx, 1]), 3)
+                cand_nw = int(round(float(X_cand[top_idx, 2])))
+                pred_npv = float(mu_c[top_idx])
 
     # 2. TRULY Equal-Budget Random Search Baseline (EXACT same guided_run_count & SAME BHP control space!)
     rng = np.random.default_rng(seed + 101)
@@ -430,6 +525,16 @@ def run_fdp_optimization(
         },
     ]
 
+    # 95% bootstrap confidence intervals on P90/P50/P10 NPV (Phase 4.7)
+    unc_block = dict(mc_tornado["uncertainty"])
+    if len(ens_npvs) >= 4:
+        b_rng = np.random.default_rng(seed + 909)
+        ens_arr = np.asarray(ens_npvs, dtype=float)
+        draws = b_rng.choice(ens_arr, size=(200, len(ens_arr)), replace=True)
+        unc_block["p90_ci95_mmusd"] = [round(float(x), 2) for x in np.percentile(np.percentile(draws, 10, axis=1), [2.5, 97.5])]
+        unc_block["p50_ci95_mmusd"] = [round(float(x), 2) for x in np.percentile(np.percentile(draws, 50, axis=1), [2.5, 97.5])]
+        unc_block["p10_ci95_mmusd"] = [round(float(x), 2) for x in np.percentile(np.percentile(draws, 90, axis=1), [2.5, 97.5])]
+
     return {
         "optimal_sim": best_sim,
         "recommended_wells": best_extra_wells,
@@ -438,9 +543,11 @@ def run_fdp_optimization(
         "comparison": comparison,
         "convergence": convergence,
         "trial_log": trial_log,
+        "surrogate_audit": surrogate_report,
         "benchmark_audit": {
             "guided_evals": guided_run_count,
             "random_evals": len(rand_npvs),
+            "surrogate_trials": surrogate_report.get("surrogate_trials", 0),
             "same_control_space": True,
             "stop_reason": stop_reason,
             "risk_aversion_lambda": risk_lambda,
@@ -457,7 +564,7 @@ def run_fdp_optimization(
         },
         "economics": mc_tornado["base"],
         "base_economics": base_econ,
-        "uncertainty": mc_tornado["uncertainty"],
+        "uncertainty": unc_block,
         "tornado": mc_tornado["tornado"],
         "active_constraints": {
             "min_well_spacing_cells": 2.5,

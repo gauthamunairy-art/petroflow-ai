@@ -11,9 +11,17 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from petroflow.agents import (
+    ArtifactStore,
+    build_default_plan,
+    run_independent_verifier,
+    save_plan_version,
+    validate_plan,
+)
 from petroflow.core.config import settings
 from petroflow.core.store import store
 from petroflow.hm.esmda import run_history_match
+from petroflow.hm.sensitivity import run_sensitivity_screening
 from petroflow.physics.analytics import (
     buckley_leverett_analysis,
     fit_arps_forecast,
@@ -88,7 +96,15 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
     steps = _initial_steps(workflow)
     logs: list[dict[str, Any]] = []
 
-    def emit(progress: float, step_id: str | None = None, step_status: str | None = None, detail: str = "", log_msg: str = "", level: str = "INFO") -> None:
+    def emit(
+        progress: float,
+        step_id: str | None = None,
+        step_status: str | None = None,
+        detail: str = "",
+        log_msg: str = "",
+        level: str = "INFO",
+        stage: str = "",
+    ) -> None:
         if step_id and step_status:
             for s in steps:
                 if s["id"] == step_id:
@@ -96,7 +112,12 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
                     if detail:
                         s["detail"] = detail
         if log_msg:
-            logs.append({"ts": time.strftime("%H:%M:%S"), "level": level, "message": log_msg})
+            logs.append({
+                "ts": time.strftime("%H:%M:%S"),
+                "level": level,
+                "stage": stage or (step_id or "PIPELINE").upper(),
+                "message": log_msg,
+            })
         store.update_run(run_id, status="RUNNING", progress=round(progress, 3), steps=steps, logs=logs)
         _publish(study_id, {
             "type": "run_update",
@@ -116,30 +137,102 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
         ingested = json.loads(ingested_path.read_text(encoding="utf-8"))
         assumptions_map = {a["key"]: float(a["value"]) for a in (study.get("assumptions") or [])}
 
-        # Phase 7 Closed-Loop Autonomous Supervisor (L2: autonomous workflow with engineering gate approvals)
+        # Phase 6-7 Autonomous Planner, Artifact Store & Supervisor (works 100% with LLM disabled)
+        art_store = ArtifactStore(study_dir)
+        prod = ingested.get("production")
+        has_obs_hist = bool(prod and prod.get("field_monthly") and len(prod["field_monthly"].get("days") or []) >= 6)
+        max_sim_budget = int(assumptions_map.get("max_sim_runs", 140))
+
+        plan_v1 = build_default_plan(
+            study_id,
+            has_history=has_obs_hist,
+            qc_complete=True,
+            max_sim_budget=max_sim_budget,
+            autonomy_level="L2",
+            version=1,
+        )
+        plan_ok, plan_errs = validate_plan(
+            plan_v1,
+            available_artifacts={"deck", "history"} if has_obs_hist else {"deck"},
+            max_sim_budget=max_sim_budget,
+        )
+        save_plan_version(study_dir, plan_v1)
+        plan_history: list[dict[str, Any]] = [
+            {
+                "version": plan_v1.version,
+                "reason": plan_v1.reason,
+                "valid": plan_ok,
+                "errors": plan_errs,
+                "estimated_total_sims": plan_v1.estimated_total_sims,
+                "orders": [o.model_dump() for o in plan_v1.orders],
+            }
+        ]
+
         sup = StudySupervisor(
             study_dir=study_dir,
             autonomy_level="L2",
-            max_sim_runs=int(assumptions_map.get("max_sim_runs", 120)),
+            max_sim_runs=max_sim_budget,
             max_llm_calls=15,
             max_wall_s=300.0,
         )
         sup.complete_stage("INTAKE_QC", "Ingested study files & schema verified")
+        emit(
+            0.05,
+            "intake_qc",
+            "DONE",
+            f"plan_v1 ({len(plan_v1.orders)} orders)",
+            f"Autonomous Plan v1 validated ({len(plan_v1.orders)} work orders · est. {plan_v1.estimated_total_sims}/{max_sim_budget} sims · history={'YES' if has_obs_hist else 'NO'})",
+            level="DECISION",
+            stage="PLAN_DAG",
+        )
 
-        # Stage 1-2: Static Volumetrics + Initialization QC + Subsurface Physics Suite (§3.1 & §14.1)
+        # Stage 1-2: Static Volumetrics + Initialization QC + Sensitivity Screening (§3.1 & Phase 3.1)
         t0 = time.perf_counter()
         sup.enter_stage("STATIC_VOLUMETRICS")
-        emit(0.12, "subsurface_physics", "RUNNING", "Running Static Volumetrics, Init QC, BL, DCA, CRM", "Building 3D grid & running t=0 Initialization QC")
+        emit(0.10, "subsurface_physics", "RUNNING", "Building 3D grid & running t=0 Initialization QC", "Building 3D geological grid & extracting SWOF/COMPDAT properties", stage="GRID_BUILD")
         grid = build_grid_model_from_ingested(ingested, assumptions_map)
-        sup.complete_stage("STATIC_VOLUMETRICS", f"Grid {grid['nx']}x{grid['ny']}x{grid['nz']} · RelPerm={grid.get('swof_table') is not None and 'SWOF' or 'Corey'}")
+        relperm_label = "SWOF" if grid.get("swof_table") is not None else "Corey"
+        sup.complete_stage("STATIC_VOLUMETRICS", f"Grid {grid['nx']}x{grid['ny']}x{grid['nz']} · RelPerm={relperm_label}")
 
         sup.enter_stage("INIT_QC")
         init_qc = run_init_qc(grid, assumptions_map)
+        art_store.put("init_qc", init_qc)
         sup.charge_sims(1)
         sup.record_gate("INIT_QC", bool(init_qc["passed"]), "PASS" if init_qc["passed"] else "WARN", init_qc["detail"])
         if not init_qc["passed"]:
             sup.record_recovery("init_qc_warn", f"Persisted Init QC warning banner ({init_qc['foip_diff_pct']}% FOIP diff)")
         sup.complete_stage("INIT_QC", f"{'PASS' if init_qc['passed'] else 'WARN'} ({init_qc['foip_diff_pct']}% diff)")
+        emit(
+            0.15,
+            "subsurface_physics",
+            "RUNNING",
+            f"Init QC {'PASS' if init_qc['passed'] else 'WARN'} ({init_qc['foip_diff_pct']}% diff)",
+            f"t=0 Init QC {'PASS' if init_qc['passed'] else 'WARN'}: {grid['nx']}×{grid['ny']}×{grid['nz']} grid ({relperm_label}) · FOIP diff {init_qc['foip_diff_pct']}%",
+            level="INFO" if init_qc["passed"] else "WARN",
+            stage="INIT_QC",
+        )
+
+        # Phase 3.1 Sensitivity Screening BEFORE History Matching
+        sup.enter_stage("SENSITIVITY")
+        sensitivity_res = run_sensitivity_screening(
+            grid=grid,
+            assumptions=assumptions_map,
+            production_history=prod["field_monthly"] if prod else None,
+            n_samples=8,
+            seed=42,
+        )
+        art_store.put("sensitivity", sensitivity_res)
+        sup.charge_sims(sensitivity_res["n_samples"])
+        sup.complete_stage("SENSITIVITY", sensitivity_res["summary"])
+        emit(
+            0.20,
+            "subsurface_physics",
+            "RUNNING",
+            "Sensitivity screening complete · running BL/DCA/CRM",
+            f"Sensitivity screening ({sensitivity_res['n_samples']} LHS runs): {sensitivity_res['summary']}",
+            level="DECISION",
+            stage="SENSITIVITY",
+        )
 
         bl = buckley_leverett_analysis(
             swc=assumptions_map.get("swi", 0.22),
@@ -147,7 +240,6 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
             mu_w=assumptions_map.get("water_visc_cp", 0.45),
             mu_o=assumptions_map.get("oil_visc_cp", 1.2),
         )
-        prod = ingested.get("production")
         dca_result: dict[str, Any] = {"fitted": False, "reason": "Will fit after 3D simulation"}
         crm_result: dict[str, Any] = {"fitted": False, "reason": "No injector/producer history uploaded"}
         if prod and prod.get("field_monthly"):
@@ -157,12 +249,22 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
 
         dt1 = round(time.perf_counter() - t0, 2)
         steps[1]["duration_s"] = dt1
-        emit(0.24, "subsurface_physics", "DONE", f"Init QC {'PASS' if init_qc['passed'] else 'WARN'} · BL Swf={bl['sw_front']}", f"Init QC & Subsurface Physics completed ({dt1}s): {init_qc['detail']}")
+        emit(0.24, "subsurface_physics", "DONE", f"Init QC {'PASS' if init_qc['passed'] else 'WARN'} · Sensitivity + BL", f"Subsurface analytics (BL / DCA / CRM) finished in {dt1}s", stage="SUBSURFACE")
 
-        # Stage 3-4: REAL ES-MDA History Matching + GATE_HM + Automatic Recovery Playbook (§3.1 O1, Phase 4 & §7.2)
+        # Stage 3-4: Multi-Stream TSVD ES-MDA History Matching + GATE_HM + Automatic Recovery Playbook
         t0 = time.perf_counter()
         sup.enter_stage("HISTORY_MATCH")
-        emit(0.32, "history_match", "RUNNING", "Running ES-MDA ensemble assimilation & blind hold-out test", "Running ES-MDA History Matching against observed production history")
+        emit(
+            0.30,
+            "history_match",
+            "RUNNING",
+            "Running Multi-Stream TSVD ES-MDA & blind hold-out test",
+            "Decision: launching Multi-Stream TSVD ES-MDA (12 members × 3 assimilations, Gaspari-Cohn localisation)"
+            if has_obs_hist
+            else "Decision: no observed production history uploaded — skipping ES-MDA and building prior LHS ensemble",
+            level="DECISION",
+            stage="HISTORY_MATCH",
+        )
         hm_result = run_history_match(
             grid=grid,
             assumptions=assumptions_map,
@@ -170,6 +272,8 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
             n_ensemble=12,
             n_assim=3,
             seed=42,
+            production_well_series=prod.get("well_series") if prod else None,
+            use_localisation=True,
         )
         if hm_result.get("has_observed_history"):
             sup.charge_sims(12 * 3)
@@ -183,7 +287,15 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
 
             # Automatic Recovery Playbook §7.2: widen priors once if misfit > 1.5 sigma
             if nrms > 1.5 and sup.charge_sims(10 * 2):
-                emit(0.39, "history_match", "RUNNING", f"HM recovery: widening priors (misfit {nrms}σ > 1.5σ)", f"Supervisor Recovery Playbook triggered: hm_misfit_above_gate ({nrms}σ > 1.5σ)")
+                emit(
+                    0.38,
+                    "history_match",
+                    "RUNNING",
+                    f"HM recovery: widening priors (misfit {nrms}σ > 1.5σ)",
+                    f"Recovery Playbook triggered: HM misfit {nrms:.2f}σ > 1.5σ gate → widening priors & issuing plan_v2",
+                    level="WARN",
+                    stage="RECOVERY",
+                )
                 hm_retry = run_history_match(
                     grid=grid,
                     assumptions=assumptions_map,
@@ -192,15 +304,37 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
                     n_assim=2,
                     seed=43,
                     wide_priors=True,
+                    production_well_series=prod.get("well_series"),
+                    use_localisation=True,
                 )
+                plan_v2 = build_default_plan(
+                    study_id,
+                    has_history=True,
+                    qc_complete=True,
+                    max_sim_budget=max_sim_budget,
+                    autonomy_level="L2",
+                    version=2,
+                    reason=f"Re-planned after HM misfit {nrms:.2f}σ > 1.5σ (widened priors)",
+                )
+                save_plan_version(study_dir, plan_v2)
+                plan_history.append({
+                    "version": 2,
+                    "reason": plan_v2.reason,
+                    "valid": True,
+                    "errors": [],
+                    "estimated_total_sims": plan_v2.estimated_total_sims,
+                    "orders": [o.model_dump() for o in plan_v2.orders],
+                })
                 retry_nrms = float(hm_retry.get("gates", {}).get("nrms_misfit", 99.0))
                 if retry_nrms < nrms:
                     hm_result = hm_retry
                     sup.record_recovery("hm_misfit_above_gate", f"Widened priors improved misfit {nrms:.2f}σ -> {retry_nrms:.2f}σ ({hm_result['status']})")
+                    emit(0.42, "history_match", "RUNNING", f"Recovery improved misfit to {retry_nrms:.2f}σ", f"Recovery accepted: widened priors lowered misfit {nrms:.2f}σ → {retry_nrms:.2f}σ ({hm_result['status']})", level="DECISION", stage="GATE_HM")
                 else:
                     sup.record_recovery("hm_misfit_above_gate", f"Widened priors did not improve misfit ({retry_nrms:.2f}σ >= {nrms:.2f}σ); kept initial posterior and flagged {hm_result['status']}")
+                    emit(0.42, "history_match", "RUNNING", f"Kept initial posterior ({hm_result['status']})", f"Recovery rejected ({retry_nrms:.2f}σ >= {nrms:.2f}σ): keeping initial posterior and flagging HM {hm_result['status']}", level="WARN", stage="GATE_HM")
             elif spread < 0.15 and sup.charge_sims(18 * 3):
-                emit(0.39, "history_match", "RUNNING", f"HM recovery: expanding ensemble (spread {spread:.2f} < 0.15)", "Supervisor Recovery Playbook triggered: hm_ensemble_collapse")
+                emit(0.39, "history_match", "RUNNING", f"HM recovery: expanding ensemble (spread {spread:.2f} < 0.15)", "Recovery Playbook triggered: ensemble spread collapsed (<0.15) → expanding to 18 members", level="WARN", stage="RECOVERY")
                 hm_retry = run_history_match(
                     grid=grid,
                     assumptions=assumptions_map,
@@ -229,6 +363,25 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
                 grid["permz"] = grid["permz"] * float(cp["perm_mult"])
                 grid["poro"] = grid["poro"] * float(cp["poro_mult"])
                 assumptions_map = dict(assumptions_map, swi=float(cp["swi"]), sor=float(cp["sor"]))
+                emit(
+                    0.44,
+                    "history_match",
+                    "RUNNING",
+                    f"Applying posterior calibration (perm×{float(cp['perm_mult']):.2f})",
+                    f"Decision: GATE_HM={hm_result['status']} → applying calibrated posterior (perm×{float(cp['perm_mult']):.2f}, poro×{float(cp['poro_mult']):.2f}, Swi={float(cp['swi']):.2f}, Sor={float(cp['sor']):.2f})",
+                    level="DECISION",
+                    stage="GATE_HM",
+                )
+            else:
+                emit(
+                    0.44,
+                    "history_match",
+                    "RUNNING",
+                    f"GATE_HM={hm_result['status']} — keeping prior geology",
+                    f"Decision: GATE_HM={hm_result['status']} (misfit={final_gates.get('nrms_misfit')}σ) → refusing uncalibrated parameter override; keeping honest prior model",
+                    level="WARN",
+                    stage="GATE_HM",
+                )
         else:
             sup.record_gate("GATE_HM", True, "NO_HISTORY_DATA", "No production history uploaded; proceeding with prior LHS ensemble")
         sup.complete_stage("GATE_HM", f"Gate decision={hm_result['status']}")
@@ -241,14 +394,14 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
             if hm_result.get("has_observed_history")
             else "No production history uploaded — prior LHS ensemble ready"
         )
-        emit(0.46, "history_match", "DONE", hm_detail, f"History matching step completed ({dt_hm}s): {hm_detail}")
+        emit(0.46, "history_match", "DONE", hm_detail, f"History matching completed ({dt_hm}s): {hm_detail}", stage="HISTORY_MATCH")
 
         # Stage 5: Base ("No Further Action") 3D Forecast — honors real deck timeline when available (§3.1 O3/O5)
         t0 = time.perf_counter()
         sup.enter_stage("BASE_FORECAST")
         sched_days = grid.get("schedule_days")
         horizon_years = round(max(2.0, min(20.0, float(sched_days) / 365.25)), 1) if sched_days else 8.0
-        emit(0.54, "reservoir_sim", "RUNNING", f"Running {horizon_years:.1f}-yr No-Further-Action base forecast", f"Solving {grid['nx']}×{grid['ny']}×{grid['nz']} base forecast ({horizon_years:.1f} yr)")
+        emit(0.54, "reservoir_sim", "RUNNING", f"Running {horizon_years:.1f}-yr No-Further-Action base forecast", f"Solving {grid['nx']}×{grid['ny']}×{grid['nz']} No-Further-Action base forecast ({horizon_years:.1f} yr)", stage="BASE_FORECAST")
         base_sim = run_3d_simulation(grid, assumptions_map, years=horizon_years, n_steps=32, n_snapshots=12)
         sup.charge_sims(1)
         sup.complete_stage("BASE_FORECAST", f"Horizon={horizon_years:.1f}y, RF={base_sim['metrics']['recovery_factor']*100:.1f}%")
@@ -302,13 +455,14 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
             "reservoir_sim",
             "DONE",
             f"{grid['nx']}×{grid['ny']}×{grid['nz']} · RF={base_sim['metrics']['recovery_factor']*100:.1f}% · RelPerm={base_sim.get('relperm_source')}",
-            f"Base forecast converged in {dt2}s (independent oil MB err={base_sim['metrics']['material_balance_error']:.2e})",
+            f"Base NFA forecast converged in {dt2}s: RF={base_sim['metrics']['recovery_factor']*100:.1f}% · oil MB err={base_sim['metrics']['material_balance_error']:.2e}",
+            stage="BASE_FORECAST",
         )
 
         # Stage 6-8: FDP Optimization, Re-Simulated Ensemble Uncertainty & Upgraded Economics
         t0 = time.perf_counter()
         sup.enter_stage("FDP_OPTIMIZE")
-        emit(0.74, "well_optimization", "RUNNING", "Running LHS infill/control search + equal-budget random baseline", "Optimizing infill placement & continuous BHP with equal-budget random benchmark and real ensemble re-simulation")
+        emit(0.74, "well_optimization", "RUNNING", "GP Surrogate + LHS infill/control search + random benchmark", "Training GP Surrogate (RBF) & screening constrained infill + BHP candidates against equal-budget random baseline", level="DECISION", stage="SURROGATE_OPT")
         opt = run_fdp_optimization(
             grid,
             base_sim,
@@ -321,6 +475,12 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
         dt3 = round(time.perf_counter() - t0, 2)
         steps[4]["duration_s"] = dt3
         uplift_m = opt.get("benchmark_audit", {}).get("uplift_vs_base_mmusd", 0.0)
+        surr_aud = opt.get("surrogate_audit") or {}
+        surr_note = (
+            f"GP R²={surr_aud.get('cv_r2', '—')} ({surr_aud.get('surrogate_trials', 0)} trials, {'PASS' if surr_aud.get('gate_passed') else 'FALLBACK'})"
+            if surr_aud.get("status") != "SKIPPED"
+            else "Direct LHS"
+        )
         sup.complete_stage("FDP_OPTIMIZE", f"Delta NPV={uplift_m:+.1f}M, stop={opt['benchmark_audit']['stop_reason']}")
         sup.enter_stage("ENSEMBLE_UNCERTAINTY")
         sup.complete_stage("ENSEMBLE_UNCERTAINTY", f"{opt['uncertainty'].get('n_reservoir_members', 1)} re-simulated members")
@@ -331,7 +491,9 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
             "well_optimization",
             "DONE",
             f"NPV ${opt['economics']['npv_mmusd']}M (Δ vs Base {uplift_m:+.1f}M · +{len(opt['recommended_wells'])} wells)",
-            f"FDP optimization + equal-budget benchmark completed in {dt3}s",
+            f"FDP Optimizer ({dt3}s): {surr_note} → selected +{len(opt['recommended_wells'])} infill well(s), ΔNPV {uplift_m:+.1f}M vs Base",
+            level="DECISION",
+            stage="SURROGATE_OPT",
         )
 
         # Stage 9: Re-Simulated Uncertainty & Upgraded Economics UI step
@@ -341,33 +503,11 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
             f"P90=${opt['uncertainty']['npv_p90_mmusd']}M / P50=${opt['uncertainty']['npv_p50_mmusd']}M / "
             f"P10=${opt['uncertainty']['npv_p10_mmusd']}M ({opt['uncertainty'].get('n_reservoir_members', 1)} re-sim members)"
         )
-        emit(0.93, "econ_uncertainty", "DONE", steps[5]["detail"], "Re-simulated ensemble uncertainty, variance decomposition & upgraded economics completed")
+        emit(0.93, "econ_uncertainty", "DONE", steps[5]["detail"], f"Re-simulated ensemble risk: {steps[5]['detail']}", stage="UNCERTAINTY")
 
-        # Stage 10: Independent Physics Guardrails & Verification
+        # Stage 10: Independent Veto Verifier (§16.6)
         sup.enter_stage("FINAL_GUARDRAILS")
         opt_sim = opt["optimal_sim"]
-        mb_ok = opt_sim["metrics"]["material_balance_error"] < 0.05
-        wmb_err = float(opt_sim["metrics"].get("water_balance_error", 0.0))
-        wmb_ok = wmb_err < 0.15
-        wct_ok = 0.0 <= opt_sim["metrics"]["final_water_cut"] <= 1.0
-        prms_ok = opt["uncertainty"]["npv_p90_mmusd"] <= opt["uncertainty"]["npv_p50_mmusd"] <= opt["uncertainty"]["npv_p10_mmusd"]
-        checks = [
-            {"name": "Initialization QC (t=0 FOIP & Shut-In Stability)", "passed": bool(init_qc["passed"]), "value": init_qc["foip_diff_pct"], "limit": 2.0},
-            {"name": "Independent Oil Material Balance", "passed": mb_ok, "value": opt_sim["metrics"]["material_balance_error"], "limit": 0.05},
-            {"name": "Independent Water Balance", "passed": wmb_ok, "value": round(wmb_err, 5), "limit": 0.15},
-            {"name": "Water Cut Physical Bounds [0, 1]", "passed": wct_ok, "value": opt_sim["metrics"]["final_water_cut"], "limit": 1.0},
-            {"name": "Exceedance Ordering (P90 <= P50 <= P10)", "passed": prms_ok, "value": opt["uncertainty"]["npv_p50_mmusd"], "limit": opt["uncertainty"]["npv_p10_mmusd"]},
-            {"name": "Positive Bottom-Hole Pressure", "passed": opt_sim["metrics"]["final_pressure_bar"] > 0, "value": opt_sim["metrics"]["final_pressure_bar"], "limit": 0.0},
-        ]
-        all_passed = all(c["passed"] for c in checks)
-        sup.record_gate("FINAL_GUARDRAILS", all_passed, "PASSED" if all_passed else "WARNINGS", f"{sum(c['passed'] for c in checks)}/{len(checks)} guardrails passed")
-        sup.complete_stage("FINAL_GUARDRAILS", f"{sum(c['passed'] for c in checks)}/{len(checks)} passed")
-        sup.enter_stage("DONE")
-        sup_snapshot = sup.snapshot()
-        steps[6]["status"] = "DONE"
-        steps[6]["duration_s"] = 0.05
-        steps[6]["detail"] = f"{sum(c['passed'] for c in checks)}/{len(checks)} guardrails passed"
-
         deck_info = ingested.get("deck") or {}
         keyword_audit = {
             "keywords_found": deck_info.get("keywords_found") or [],
@@ -383,8 +523,8 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
             "horizon_years": horizon_years,
             "proxy_applicability": grid.get("proxy_applicability"),
             "keyword_audit": keyword_audit,
-            "supervisor": sup_snapshot,
             "init_qc": init_qc,
+            "sensitivity": sensitivity_res,
             "history_match": hm_result,
             "physics": {
                 "buckley_leverett": bl,
@@ -411,8 +551,37 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
                 "candidates_tested": opt.get("benchmark_audit", {}).get("guided_evals", 5),
                 "computed_at": time.time(),
             },
-            "verification": {"all_passed": all_passed, "checks": checks},
         }
+
+        verifier_res = run_independent_verifier(full_results)
+        art_store.put("verifier", verifier_res)
+        all_passed = bool(verifier_res["all_passed"])
+        sup.record_gate(
+            "FINAL_GUARDRAILS",
+            all_passed,
+            "PASSED" if all_passed else "WARNINGS",
+            f"{verifier_res['passed_count']}/{verifier_res['total_checks']} verifier checks passed",
+        )
+        sup.complete_stage("FINAL_GUARDRAILS", f"{verifier_res['passed_count']}/{verifier_res['total_checks']} passed")
+        sup.enter_stage("DONE")
+        sup_snapshot = sup.snapshot()
+        steps[6]["status"] = "DONE"
+        steps[6]["duration_s"] = 0.05
+        steps[6]["detail"] = f"{verifier_res['passed_count']}/{verifier_res['total_checks']} verifier checks passed"
+        emit(
+            0.98,
+            "verification",
+            "DONE",
+            steps[6]["detail"],
+            f"Independent Verifier: {verifier_res['passed_count']}/{verifier_res['total_checks']} checks passed ({'APPROVED' if all_passed else 'WARNINGS / VETO FLAGS'})",
+            level="INFO" if all_passed else "WARN",
+            stage="VERIFIER",
+        )
+
+        full_results["supervisor"] = sup_snapshot
+        full_results["plan_history"] = plan_history
+        full_results["artifacts"] = art_store.list_refs()
+        full_results["verification"] = verifier_res
 
         summary = {
             "solver_tier": opt_sim["solver_tier"],
@@ -471,7 +640,7 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
                 },
             )
 
-        logs.append({"ts": time.strftime("%H:%M:%S"), "level": "INFO", "message": "Workflow completed and manifest persisted."})
+        logs.append({"ts": time.strftime("%H:%M:%S"), "level": "INFO", "stage": "COMPLETE", "message": "Workflow completed and manifest persisted."})
         store.update_run(run_id, status="COMPLETED", progress=1.0, steps=steps, logs=logs, finished=True)
         _publish(study_id, {
             "type": "run_complete",
@@ -480,10 +649,11 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
             "status": "COMPLETED",
             "progress": 1.0,
             "steps": steps,
+            "log": logs[-1],
             "summary": summary,
         })
     except Exception as exc:
-        logs.append({"ts": time.strftime("%H:%M:%S"), "level": "ERROR", "message": f"Workflow failed: {exc}"})
+        logs.append({"ts": time.strftime("%H:%M:%S"), "level": "ERROR", "stage": "FAILED", "message": f"Workflow failed: {exc}"})
         store.update_run(run_id, status="FAILED", steps=steps, logs=logs, error=str(exc), finished=True)
         store.update_study(study_id, status="FAILED")
         _publish(study_id, {
@@ -491,6 +661,7 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
             "study_id": study_id,
             "run_id": run_id,
             "status": "FAILED",
+            "log": logs[-1],
             "error": str(exc),
         })
     finally:

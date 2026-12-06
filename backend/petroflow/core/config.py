@@ -35,7 +35,8 @@ class Settings(BaseSettings):
     SESSION_TTL_MINUTES: int = Field(default=12 * 60, ge=5, le=7 * 24 * 60)
     ADMIN_EMAIL: str = "admin@petroflow.local"
     ADMIN_PASSWORD: str = ""  # generated on first start and written to DATA_DIR/admin_credentials.txt
-    AUTH_DISABLED: bool = False  # local single-user mode; never use on a network
+    AUTH_DISABLED: bool = False  # local single-user mode; production refuses unless ALLOW_PUBLIC_DEMO_NO_AUTH=true
+    ALLOW_PUBLIC_DEMO_NO_AUTH: bool = False
 
     # --- limits ---------------------------------------------------------------
     MAX_UPLOAD_BYTES: int = Field(default=512 * 1024 * 1024, ge=1024 * 1024)
@@ -138,6 +139,10 @@ class Settings(BaseSettings):
         return value
 
     def ensure_dirs(self) -> None:
+        if self.is_production and self.AUTH_DISABLED and not self.ALLOW_PUBLIC_DEMO_NO_AUTH:
+            raise RuntimeError(
+                "Refusing to start in ENV=production with AUTH_DISABLED=true unless ALLOW_PUBLIC_DEMO_NO_AUTH=true is explicitly set."
+            )
         for p in (self.DATA_DIR, self.studies_dir):
             p.mkdir(parents=True, exist_ok=True)
 

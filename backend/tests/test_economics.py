@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+pytest.importorskip("optuna")
+
 from app.agents.optimizer_agent import npv_driver, cum_rf, OptimizerAgent
 
 

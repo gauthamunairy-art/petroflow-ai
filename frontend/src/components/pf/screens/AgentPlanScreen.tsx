@@ -24,12 +24,28 @@ const AGENT_TOOLS = [
 export function AgentPlanScreen() {
   const activeRuns = usePFStore((s) => s.activeRuns);
   const activeStudy = usePFStore((s) => s.activeStudy);
+  const activeStudyId = usePFStore((s) => s.activeStudyId);
   const messages = usePFStore((s) => s.messages);
+  const liveRunActive = usePFStore((s) => s.liveRunActive);
+  const liveRunStudyId = usePFStore((s) => s.liveRunStudyId);
+  const liveRunProgress = usePFStore((s) => s.liveRunProgress);
+  const liveRunSteps = usePFStore((s) => s.liveRunSteps);
+  const liveRunLogs = usePFStore((s) => s.liveRunLogs);
   const launchActiveSimulation = usePFStore((s) => s.launchActiveSimulation);
   const setAiSettingsOpen = usePFStore((s) => s.setAiSettingsOpen);
 
   const latestRun = activeRuns[0];
-  const supervisor = (activeStudy?.results as Record<string, any> | undefined)?.supervisor;
+  const isLiveForStudy = liveRunStudyId === activeStudyId;
+  const activePipelineLogs = isLiveForStudy && liveRunLogs.length > 0 ? liveRunLogs : latestRun?.logs || [];
+  const resAny = activeStudy?.results as Record<string, any> | undefined;
+  const supervisor = resAny?.supervisor;
+  const planHistory: any[] = resAny?.plan_history || [];
+  const artifacts: any[] = resAny?.artifacts || [];
+  const doctorReport = resAny?.doctor_report;
+  const verifier = resAny?.verification;
+  const surrogateAudit = resAny?.optimization?.surrogate_audit;
+  const tierBase = resAny?.tier_agreement_base;
+  const tierRec = resAny?.tier_agreement_recommended;
   const supBudget = supervisor?.budget;
   const supGates: any[] = supervisor?.gate_decisions || [];
   const supRecoveries: any[] = supervisor?.recovery_actions || [];
@@ -37,7 +53,8 @@ export function AgentPlanScreen() {
     ? Math.min(100, Math.round((Number(supBudget.used_sim_runs || 0) / Number(supBudget.max_sim_runs)) * 100))
     : 0;
 
-  const steps = latestRun?.steps || [
+  const steps =
+    (isLiveForStudy && liveRunSteps.length > 0 ? liveRunSteps : latestRun?.steps) || [
     { id: 'intake_qc', label: 'Data Intake & QC', stage: 0, status: activeStudy?.qc?.is_complete ? 'DONE' : 'PENDING', duration_s: 0.1, detail: `${activeStudy?.files?.length ?? 0} files` },
     { id: 'subsurface_physics', label: 'Init QC & Subsurface Physics', stage: 1, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 0.4, detail: 't=0 FOIP / BL / CRM' },
     { id: 'history_match', label: 'ES-MDA History Match & Gates', stage: 2, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 1.5, detail: `HM ${activeStudy?.summary?.hm_status || 'PENDING'}` },
@@ -211,6 +228,98 @@ export function AgentPlanScreen() {
           </div>
         )}
 
+        {/* Phase 6 Run Console: Versioned Plan DAG, Run Doctor, Surrogate Gate & Verifier Veto (§16 & §18.5 C) */}
+        {(planHistory.length > 0 || doctorReport || verifier || surrogateAudit) && (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <div className="pf-card p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[13px] font-semibold text-ink">
+                  Versioned Agent Plan &amp; Artifact Store ({artifacts.length} hashed artifacts)
+                </h2>
+                {surrogateAudit && surrogateAudit.status !== 'SKIPPED' && (
+                  <span
+                    className="rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold"
+                    style={
+                      surrogateAudit.gate_passed
+                        ? { backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }
+                        : { backgroundColor: 'var(--c-chip-warn-bg)', color: 'var(--c-chip-warn-fg)' }
+                    }
+                  >
+                    GP Surrogate: R²={surrogateAudit.cv_r2 ?? '—'} ({surrogateAudit.surrogate_trials ?? 0} trials)
+                  </span>
+                )}
+              </div>
+              {planHistory.length > 0 ? (
+                <div className="space-y-2">
+                  {planHistory.map((p) => (
+                    <div key={p.version} className="rounded-[10px] border border-line bg-basin/60 p-3 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-mono font-semibold text-flow-soft">plan_v{p.version}</span>
+                        <span className="font-mono text-[10px] text-slate">
+                          {p.orders?.length ?? 0} work orders · est. {p.estimated_total_sims} sims · DAG {p.valid ? 'VALID' : 'INVALID'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate">{p.reason}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-xs text-slate">Run the full pipeline to generate versioned WorkOrder plans.</div>
+              )}
+              {(tierBase || tierRec) && (
+                <div className="rounded-[10px] border border-flow/30 bg-flow/5 px-3 py-2 text-[11px] font-mono text-ink space-y-0.5">
+                  <div className="text-[10px] uppercase text-flow-soft">Tier Agreement (Proxy vs OPM Flow)</div>
+                  {tierBase && (
+                    <div>Base RF: Proxy {(tierBase.proxy_rf * 100).toFixed(1)}% vs OPM {(tierBase.opm_rf * 100).toFixed(1)}% ({tierBase.delta_rf_pct >= 0 ? '+' : ''}{tierBase.delta_rf_pct}%)</div>
+                  )}
+                  {tierRec && (
+                    <div>Rec RF: Proxy {(tierRec.proxy_rf * 100).toFixed(1)}% vs OPM {(tierRec.opm_rf * 100).toFixed(1)}% ({tierRec.delta_rf_pct >= 0 ? '+' : ''}{tierRec.delta_rf_pct}%)</div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="pf-card p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[13px] font-semibold text-ink">Run Doctor &amp; Independent Verifier (Veto)</h2>
+                {verifier && (
+                  <span
+                    className="rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold"
+                    style={
+                      verifier.all_passed
+                        ? { backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }
+                        : { backgroundColor: 'var(--c-chip-warn-bg)', color: 'var(--c-chip-warn-fg)' }
+                    }
+                  >
+                    Verifier: {verifier.passed_count ?? (verifier.checks || []).filter((c: any) => c.passed).length}/{(verifier.checks || []).length}
+                  </span>
+                )}
+              </div>
+              {doctorReport && (
+                <div className="rounded-[10px] border border-line bg-basin/70 p-3 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between font-mono">
+                    <span className="font-semibold text-ink">Run Doctor: {doctorReport.failure_class}</span>
+                    <span className="text-slate">Retries left: {doctorReport.retry_allowed ? doctorReport.max_retries : 0}</span>
+                  </div>
+                  <div className="text-slate">{doctorReport.action}</div>
+                </div>
+              )}
+              {verifier?.checks && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {verifier.checks.map((c: any, idx: number) => (
+                    <div key={idx} className="flex items-center justify-between gap-2 rounded-[8px] border border-line bg-basin/50 px-2.5 py-1.5 text-[11px]">
+                      <span className="text-ink truncate">{c.name}</span>
+                      <span className={`font-mono text-[10px] font-semibold shrink-0 ${c.passed ? 'text-emerald-400' : 'text-amber-300'}`}>
+                        {c.passed ? 'PASS' : c.veto ? 'VETO' : 'WARN'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Bottom 2-column Grid: Live Tool Registry + Live Thinking Trace */}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <div className="pf-card p-4">
@@ -232,10 +341,46 @@ export function AgentPlanScreen() {
           </div>
 
           <div className="pf-card p-4">
-            <h2 className="text-[13px] font-semibold text-ink mb-3">Live Agent Thinking &amp; Tool Trace (Persistent SQLite)</h2>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="text-[13px] font-semibold text-ink">
+                Live Pipeline Decisions &amp; Agent Thinking Trace
+              </h2>
+              {isLiveForStudy && liveRunActive && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-gold/20 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-gold">
+                  <span className="h-1.5 w-1.5 rounded-full bg-gold pf-breathe" />
+                  LIVE · {Math.round(liveRunProgress * 100)}%
+                </span>
+              )}
+            </div>
             <div className="rounded-[10px] border border-line bg-basin/80 p-3.5 font-mono text-[11px] space-y-2 leading-relaxed max-h-[340px] overflow-y-auto">
-              {traceEntries.length === 0 ? (
-                <div className="text-slate">Ask PetroFlow Agent any question on the right panel to watch its live step-by-step thinking trail and tool calls appear here.</div>
+              {activePipelineLogs.length > 0 && (
+                <div className="space-y-1.5 pb-2.5 border-b border-line/70">
+                  <div className="text-[10px] uppercase tracking-wider text-slate">
+                    Autonomous Pipeline Stream ({activePipelineLogs.length} events)
+                  </div>
+                  {activePipelineLogs.map((entry, i) => {
+                    const cls =
+                      entry.level === 'ERROR'
+                        ? 'text-fault'
+                        : entry.level === 'WARN'
+                        ? 'text-amber-300'
+                        : entry.level === 'DECISION'
+                        ? 'text-gold'
+                        : 'text-flow-soft';
+                    return (
+                      <div key={`pl-${i}`} className="flex items-start gap-2">
+                        <span className="text-muted shrink-0">{entry.ts}</span>
+                        <span className={`shrink-0 font-semibold ${cls}`}>
+                          {entry.stage || entry.level}
+                        </span>
+                        <span className="text-ink/90 break-words">{entry.message}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {traceEntries.length === 0 && activePipelineLogs.length === 0 ? (
+                <div className="text-slate">Upload new data, execute the pipeline, or ask PetroFlow Agent a question on the right panel to watch every autonomous decision and tool call stream live here.</div>
               ) : (
                 traceEntries.map((line, i) => (
                   <div key={i} className="flex items-start gap-2.5">

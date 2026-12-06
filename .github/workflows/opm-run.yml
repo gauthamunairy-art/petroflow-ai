@@ -10,6 +10,11 @@ on:
         description: "Unique PetroFlow OPM Run ID"
         required: true
         type: string
+      case_variant:
+        description: "Case variant: base or recommended"
+        required: false
+        default: "base"
+        type: string
       case_path:
         description: "Optional repo/dataset path to .DATA deck (e.g. datasets/opm/spe1/SPE1CASE1.DATA)"
         required: false
@@ -17,6 +22,11 @@ on:
         type: string
       deck_url:
         description: "Optional signed Render backend URL to download study deck ZIP"
+        required: false
+        default: ""
+        type: string
+      overrides_inc_b64:
+        description: "Optional base64-encoded non-destructive .INC schedule/property override"
         required: false
         default: ""
         type: string
@@ -74,7 +84,6 @@ jobs:
             exit 1
           fi
 
-          # Locate the primary .DATA master deck (contains RUNSPEC/SCHEDULE)
           DECK_FILE=$(python3 - "$WORKDIR" <<'PY'
           import sys
           from pathlib import Path
@@ -85,8 +94,7 @@ jobs:
           def score(p: Path):
               head = p.read_text(encoding="utf-8", errors="ignore")[:10000].upper()
               return (sum(1 for k in ("RUNSPEC", "GRID", "PROPS", "SOLUTION", "SCHEDULE") if k in head), p.stat().st_size)
-          best = max(decks, key=score)
-          print(str(best.resolve()))
+          print(str(max(decks, key=score).resolve()))
           PY
           )
           echo "Resolved master deck: $DECK_FILE"
@@ -94,32 +102,55 @@ jobs:
           echo "deck_dir=$(dirname "$DECK_FILE")" >> "$GITHUB_OUTPUT"
           echo "deck_name=$(basename "$DECK_FILE")" >> "$GITHUB_OUTPUT"
 
-      - name: Ensure Field Summary Vectors Exist
+      - name: Apply Non-Destructive Include Overrides & Ensure Field/Well Summary Vectors
         env:
           DECK_FILE: ${{ steps.prep.outputs.deck_file }}
+          DECK_DIR: ${{ steps.prep.outputs.deck_dir }}
+          OVERRIDES_B64: ${{ inputs.overrides_inc_b64 }}
         run: |
-          python3 - "$DECK_FILE" <<'PY'
-          import re, sys
+          python3 - "$DECK_FILE" "$DECK_DIR" <<'PY'
+          import base64, os, re, sys
           from pathlib import Path
           p = Path(sys.argv[1])
+          deck_dir = Path(sys.argv[2])
           txt = p.read_text(encoding="utf-8", errors="ignore")
+
+          # 1. Non-destructive include injection if overrides provided
+          ov_b64 = os.environ.get("OVERRIDES_B64", "").strip()
+          if ov_b64:
+              ov_text = base64.b64decode(ov_b64).decode("utf-8", errors="ignore")
+              inc_path = deck_dir / "PETROFLOW_OVERRIDES.INC"
+              inc_path.write_text(ov_text, encoding="utf-8")
+              directive = "\n-- PetroFlow Non-Destructive Override\nINCLUDE\n  'PETROFLOW_OVERRIDES.INC' /\n"
+              if any(k in ov_text.upper() for k in ("WELSPECS", "COMPDAT", "WCONPROD", "WCONINJE", "TUNING")):
+                  m_end = re.search(r"(?im)^\s*END\b", txt)
+                  txt = (txt[:m_end.start()] + directive + "\n" + txt[m_end.start():]) if m_end else (txt + directive)
+              else:
+                  m_props = re.search(r"(?im)^\s*(EDIT|PROPS)\b", txt)
+                  txt = (txt[:m_props.start()] + directive + "\n" + txt[m_props.start():]) if m_props else (txt + directive)
+              print("Injected non-destructive PETROFLOW_OVERRIDES.INC")
+
+          # 2. Ensure core field + per-well summary vectors exist
           up = txt.upper()
-          needed = ["FOPR", "FWPR", "FGPR", "FWIR", "FOPT", "FWCT", "FPR", "FOIP"]
-          missing = [k for k in needed if not re.search(rf"(?m)^\s*{k}\b", up)]
-          if missing:
-              block = "\n-- PetroFlow Auto-Added Field Summary Vectors\n" + "\n".join(missing) + "\n"
+          field_needed = ["FOPR", "FWPR", "FGPR", "FWIR", "FOPT", "FWCT", "FGOR", "FPR", "FOIP"]
+          well_needed = ["WOPR", "WWPR", "WGPR", "WWCT", "WGOR", "WBHP", "WWIR"]
+          missing_f = [k for k in field_needed if not re.search(rf"(?m)^\s*{k}\b", up)]
+          missing_w = [k for k in well_needed if not re.search(rf"(?m)^\s*{k}\b", up)]
+          lines_add = []
+          for k in missing_f:
+              lines_add.append(k)
+          for k in missing_w:
+              lines_add.append(f"{k}\n/")
+          if lines_add:
+              block = "\n-- PetroFlow Auto-Added Field & Per-Well Summary Vectors\n" + "\n".join(lines_add) + "\n"
               m_sum = re.search(r"(?im)^\s*SUMMARY\b", txt)
               m_sch = re.search(r"(?im)^\s*SCHEDULE\b", txt)
               if m_sum:
-                  pos = m_sum.end()
-                  txt = txt[:pos] + block + txt[pos:]
+                  txt = txt[:m_sum.end()] + block + txt[m_sum.end():]
               elif m_sch:
-                  pos = m_sch.start()
-                  txt = txt[:pos] + "\nSUMMARY" + block + "\n" + txt[pos:]
-              p.write_text(txt, encoding="utf-8")
-              print("Injected summary keywords:", missing)
-          else:
-              print("All core field summary vectors already present.")
+                  txt = txt[:m_sch.start()] + "\nSUMMARY" + block + "\n" + txt[m_sch.start():]
+              print("Injected summary keywords:", missing_f + missing_w)
+          p.write_text(txt, encoding="utf-8")
           PY
 
       - name: Run Full-Physics OPM Flow Simulation
@@ -127,11 +158,13 @@ jobs:
         env:
           DECK_DIR: ${{ steps.prep.outputs.deck_dir }}
           DECK_NAME: ${{ steps.prep.outputs.deck_name }}
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
         run: |
           cd "$DECK_DIR"
           mkdir -p OUT
           set +e
-          flow --threads-per-process=2 --output-dir=OUT "$DECK_NAME"
+          flow --threads-per-process=1 --output-dir=OUT "$DECK_NAME"
           EC=$?
           set -e
           echo "exit_code=$EC" >> "$GITHUB_OUTPUT"
@@ -145,6 +178,7 @@ jobs:
           EXIT_CODE: ${{ steps.sim.outputs.exit_code }}
           STUDY_ID: ${{ inputs.study_id }}
           RUN_ID: ${{ inputs.run_id }}
+          CASE_VARIANT: ${{ inputs.case_variant }}
           CALLBACK_URL: ${{ inputs.callback_url }}
           CALLBACK_TOKEN: ${{ inputs.callback_token }}
           GH_RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
@@ -154,6 +188,7 @@ jobs:
             --deck-path "$DECK_FILE" \
             --study-id "$STUDY_ID" \
             --run-id "$RUN_ID" \
+            --case-variant "$CASE_VARIANT" \
             --exit-code "$EXIT_CODE" \
             --github-run-id "${{ github.run_id }}" \
             --github-run-url "$GH_RUN_URL" \

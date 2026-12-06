@@ -1,0 +1,130 @@
+name: opm-ensemble
+on:
+  workflow_dispatch:
+    inputs:
+      study_id:
+        required: true
+        type: string
+      batch_id:
+        required: true
+        type: string
+      members_json:
+        description: 'JSON list of {"id": "m0", "permx_mult": 1.0, "poro_mult": 1.0}'
+        required: true
+        type: string
+      case_path:
+        required: false
+        default: ""
+        type: string
+      deck_url:
+        required: false
+        default: ""
+        type: string
+      callback_url:
+        required: false
+        default: ""
+        type: string
+      callback_token:
+        required: false
+        default: ""
+        type: string
+
+run-name: "opm-ens-${{ inputs.batch_id }}"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          MEMBERS_JSON: ${{ inputs.members_json }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          members = json.loads(os.environ["MEMBERS_JSON"])[:24]
+          print("matrix=" + json.dumps({"member": members}))
+          PY
+
+  run:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OPM Flow (Single-Threaded Member Runner)
+        run: |
+          sudo apt-add-repository -y ppa:opm/ppa
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libopm-simulators-bin python3-opm-common unzip curl
+      - name: Run Parameterized OPM Ensemble Member
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MEMBER_ID: ${{ matrix.member.id }}
+          PERMX_MULT: ${{ matrix.member.permx_mult }}
+          PORO_MULT: ${{ matrix.member.poro_mult }}
+          DECK_URL: ${{ inputs.deck_url }}
+          CASE_PATH: ${{ inputs.case_path }}
+          STUDY_ID: ${{ inputs.study_id }}
+          BATCH_ID: ${{ inputs.batch_id }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          CALLBACK_TOKEN: ${{ inputs.callback_token }}
+        run: |
+          set -e
+          WORKDIR="$GITHUB_WORKSPACE/ens_${BATCH_ID}_${MEMBER_ID}"
+          mkdir -p "$WORKDIR"
+          if [ -n "$DECK_URL" ]; then
+            curl -fSL --retry 4 --retry-delay 8 --max-time 90 "$DECK_URL" -o "$WORKDIR/deck.zip"
+            unzip -oq "$WORKDIR/deck.zip" -d "$WORKDIR"
+            rm -f "$WORKDIR/deck.zip"
+          elif [ -n "$CASE_PATH" ]; then
+            [ -f "$CASE_PATH" ] || python3 scripts/fetch_datasets.py --out datasets
+            cp -r "$(dirname "$CASE_PATH")"/. "$WORKDIR/"
+          fi
+          DECK_FILE=$(python3 - "$WORKDIR" <<'PY'
+          import sys
+          from pathlib import Path
+          decks = sorted(Path(sys.argv[1]).rglob("*.DATA")) + sorted(Path(sys.argv[1]).rglob("*.data"))
+          def sc(p):
+              h = p.read_text(encoding="utf-8", errors="ignore")[:8000].upper()
+              return (sum(1 for k in ("RUNSPEC","GRID","PROPS","SOLUTION","SCHEDULE") if k in h), p.stat().st_size)
+          print(str(max(decks, key=sc).resolve()))
+          PY
+          )
+          DECK_DIR=$(dirname "$DECK_FILE")
+          python3 - "$DECK_FILE" "$DECK_DIR" "$PERMX_MULT" "$PORO_MULT" <<'PY'
+          import re, sys
+          from pathlib import Path
+          p, ddir, km, pm = Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4])
+          inc = ddir / "MEMBER_MULT.INC"
+          inc.write_text(f"MULTIPLY\n  'PERMX' {km:.6g} /\n  'PERMY' {km:.6g} /\n  'PERMZ' {km:.6g} /\n  'PORO' {pm:.6g} /\n/\n", encoding="utf-8")
+          txt = p.read_text(encoding="utf-8", errors="ignore")
+          m = re.search(r"(?im)^\s*(EDIT|PROPS)\b", txt)
+          ins = "\nINCLUDE\n  'MEMBER_MULT.INC' /\n"
+          txt = (txt[:m.start()] + ins + "\n" + txt[m.start():]) if m else (txt + ins)
+          p.write_text(txt, encoding="utf-8")
+          PY
+          cd "$DECK_DIR"
+          mkdir -p OUT
+          set +e
+          flow --threads-per-process=1 --output-dir=OUT "$(basename "$DECK_FILE")"
+          EC=$?
+          set -e
+          python3 "$GITHUB_WORKSPACE/scripts/extract_opm_results.py" \
+            --out-dir "$DECK_DIR/OUT" \
+            --deck-path "$DECK_FILE" \
+            --study-id "$STUDY_ID" \
+            --run-id "${BATCH_ID}_${MEMBER_ID}" \
+            --case-variant "ensemble_member" \
+            --exit-code "$EC" \
+            --github-run-id "${{ github.run_id }}" \
+            --github-run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --output-json "$DECK_DIR/OUT/opm_results.json" \
+            --callback-url "$CALLBACK_URL" \
+            --callback-token "$CALLBACK_TOKEN"

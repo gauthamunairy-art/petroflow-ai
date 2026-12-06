@@ -122,6 +122,13 @@ export interface RunStep {
   detail: string;
 }
 
+export interface RunLogEntry {
+  ts: string;
+  level: string;
+  stage?: string;
+  message: string;
+}
+
 export interface RunRecord {
   id: string;
   study_id: string;
@@ -129,7 +136,7 @@ export interface RunRecord {
   status: string;
   progress: number;
   steps: RunStep[];
-  logs: { ts: string; level: string; message: string }[];
+  logs: RunLogEntry[];
   error?: string | null;
   started_at?: number;
   finished_at?: number;
@@ -524,6 +531,11 @@ export function getDirectBackendUrl(): string {
   return '';
 }
 
+export function getStudyEventsUrl(studyId: string): string {
+  const direct = getDirectBackendUrl();
+  return direct ? `${direct}/api/v1/studies/${studyId}/events` : `${API_BASE}/api/v1/studies/${studyId}/events`;
+}
+
 async function reqDirect<T>(path: string, init?: RequestInit): Promise<T> {
   const direct = getDirectBackendUrl();
   const url = direct ? `${direct}${path}` : `${API_BASE}${path}`;
@@ -791,20 +803,22 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(opts || { n_ensemble: 14, n_assim: 4, seed: 42 }),
     }),
-  runOpmGithub: (studyId: string) =>
+  runOpmGithub: (studyId: string, caseVariant: 'base' | 'recommended' = 'base') =>
     req<{
       opm_job: {
         run_id: string;
+        case_variant?: string;
         status: string;
         repo: string;
         actions_url: string;
         dispatched_at: number;
       };
-    }>(`/api/v1/studies/${studyId}/opm-run`, { method: 'POST' }),
+    }>(`/api/v1/studies/${studyId}/opm-run?case_variant=${caseVariant}`, { method: 'POST' }),
   getOpmStatus: (studyId: string) =>
     req<{
       opm_job: {
         run_id: string;
+        case_variant?: string;
         status: string;
         repo?: string;
         actions_url?: string;
@@ -815,6 +829,34 @@ export const api = {
       solver_tier?: string;
       opm_configured: boolean;
     }>(`/api/v1/studies/${studyId}/opm-status`),
+  getVectors: (studyId: string, keys?: string[]) =>
+    req<{
+      study_id: string;
+      available_keys: string[];
+      cases: Record<
+        string,
+        {
+          label: string;
+          tier: string;
+          days: number[];
+          vectors: Record<string, number[]>;
+          units: Record<string, string>;
+        }
+      >;
+    }>(`/api/v1/studies/${studyId}/vectors${keys?.length ? `?keys=${encodeURIComponent(keys.join(','))}` : ''}`),
+  getAgentPlan: (studyId: string) =>
+    req<{
+      study_id: string;
+      plan_history: any[];
+      artifacts: any[];
+      supervisor: any;
+      doctor_report: any;
+      verification: any;
+      tier_agreement_base: any;
+      tier_agreement_recommended: any;
+    }>(`/api/v1/studies/${studyId}/plan`),
+  runDoctor: (studyId: string) =>
+    req<{ doctor_report: any; detail?: string }>(`/api/v1/studies/${studyId}/doctor`, { method: 'POST' }),
 };
 
 // Unit display converters (backend canonical: sm3, sm3/d, bar, mmusd)

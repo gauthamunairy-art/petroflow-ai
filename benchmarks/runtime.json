@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "runner": "github-actions-ubuntu-24.04-public",
+  "opm_version": "flow 2026.10",
+  "benchmarks": {
+    "opm_spe1": {
+      "case_path": "datasets/opm/spe1/SPE1CASE1.DATA",
+      "cells": 300,
+      "wells": 2,
+      "measured_solver_s": 1.4,
+      "measured_total_action_s": 39.0,
+      "measured_on_run_id": "47667087632",
+      "status": "measured"
+    },
+    "opm_spe9": {
+      "case_path": "datasets/opm/spe9/SPE9_CP.DATA",
+      "cells": 9000,
+      "wells": 26,
+      "estimated_solver_s": 12.0,
+      "estimated_total_action_s": 55.0,
+      "status": "estimated"
+    },
+    "egg_model": {
+      "cells": 25200,
+      "wells": 12,
+      "estimated_solver_s": 25.0,
+      "estimated_total_action_s": 70.0,
+      "status": "estimated"
+    },
+    "opm_norne": {
+      "case_path": "datasets/opm/norne/NORNE_ATW2013.DATA",
+      "cells": 113344,
+      "wells": 37,
+      "estimated_solver_s": 180.0,
+      "estimated_total_action_s": 240.0,
+      "status": "estimated"
+    }
+  }
+}

@@ -14,11 +14,27 @@ import {
   PersistedAgentMessage,
   PublicDataset,
   RigSchedulePayload,
+  RunLogEntry,
   RunRecord,
+  RunStep,
   ScenariosPayload,
   StudyRecord,
   SystemHealth,
+  getStudyEventsUrl,
 } from '@/lib/v2api';
+
+let _activeEventSource: EventSource | null = null;
+let _activePollTimer: ReturnType<typeof setInterval> | null = null;
+let _streamingStudyId: string | null = null;
+let _lastSseEventAt = 0;
+
+function _appendUniqueLog(existing: RunLogEntry[], incoming?: RunLogEntry | null): RunLogEntry[] {
+  if (!incoming || !incoming.message) return existing;
+  const last = existing[existing.length - 1];
+  if (last && last.ts === incoming.ts && last.message === incoming.message) return existing;
+  if (existing.some((e) => e.ts === incoming.ts && e.message === incoming.message)) return existing;
+  return [...existing, incoming].slice(-80);
+}
 
 export type PFTheme = 'dark' | 'light';
 export type AgentMode = 'Auto' | 'Ask first' | 'Manual';
@@ -183,11 +199,21 @@ interface PFState {
 
   bootstrapBackend: () => Promise<void>;
   refreshActiveStudy: (studyId?: string) => Promise<void>;
-  selectStudy: (studyId: string) => Promise<void>;
+  selectStudy: (studyId: string, skipAutostart?: boolean) => Promise<void>;
   setActiveStudy: (id: string, name: string, field: string) => void;
   loadLiveStudies: () => Promise<void>;
   deleteStudyById: (id: string) => Promise<void>;
   launchActiveSimulation: (workflow?: string) => Promise<void>;
+
+  // Live SSE Autonomous Pipeline Decision Trail
+  liveRunActive: boolean;
+  liveRunStudyId: string | null;
+  liveRunStatus: string;
+  liveRunProgress: number;
+  liveRunSteps: RunStep[];
+  liveRunLogs: RunLogEntry[];
+  connectStudyStream: (studyId: string) => void;
+  disconnectStudyStream: () => void;
 
   // Cross-filtering & UI interaction
   selectedWells: string[];
@@ -392,6 +418,179 @@ export const usePFStore = create<PFState>((set, get) => ({
   activeRigSchedule: null,
   activeNodal: null,
 
+  liveRunActive: false,
+  liveRunStudyId: null,
+  liveRunStatus: 'IDLE',
+  liveRunProgress: 0,
+  liveRunSteps: [],
+  liveRunLogs: [],
+
+  disconnectStudyStream: () => {
+    if (_activeEventSource) {
+      try {
+        _activeEventSource.close();
+      } catch {
+        // ignore
+      }
+      _activeEventSource = null;
+    }
+    if (_activePollTimer) {
+      clearInterval(_activePollTimer);
+      _activePollTimer = null;
+    }
+    _streamingStudyId = null;
+  },
+
+  connectStudyStream: (studyId: string) => {
+    if (typeof window === 'undefined' || !studyId || studyId === 'kestrel-demo') return;
+    if (_streamingStudyId === studyId && _activeEventSource && _activeEventSource.readyState !== EventSource.CLOSED) {
+      return;
+    }
+    get().disconnectStudyStream();
+    _streamingStudyId = studyId;
+    _lastSseEventAt = Date.now();
+
+    const latestExisting = get().activeRuns[0];
+    if (latestExisting && latestExisting.study_id === studyId) {
+      set({
+        liveRunStudyId: studyId,
+        liveRunStatus: latestExisting.status || 'RUNNING',
+        liveRunProgress: Number(latestExisting.progress || 0),
+        liveRunSteps: latestExisting.steps || [],
+        liveRunLogs: latestExisting.logs || [],
+        liveRunActive: latestExisting.status === 'RUNNING',
+      });
+    } else {
+      set({ liveRunStudyId: studyId });
+    }
+
+    const finishStream = (finalStatus: string) => {
+      get().disconnectStudyStream();
+      set({
+        liveRunActive: false,
+        liveRunStatus: finalStatus,
+        liveRunProgress: finalStatus === 'COMPLETED' ? 1 : get().liveRunProgress,
+      });
+      if (get().activeStudyId === studyId) {
+        get().refreshActiveStudy(studyId).then(() => get().loadLiveStudies());
+      }
+    };
+
+    try {
+      const es = new EventSource(getStudyEventsUrl(studyId), { withCredentials: true });
+      _activeEventSource = es;
+
+      es.addEventListener('snapshot', (ev: MessageEvent) => {
+        _lastSseEventAt = Date.now();
+        try {
+          const payload = JSON.parse(ev.data);
+          const run: RunRecord | undefined = payload?.run;
+          if (!run) return;
+          const isRunning = run.status === 'RUNNING';
+          set({
+            liveRunStudyId: studyId,
+            liveRunActive: isRunning,
+            liveRunStatus: run.status,
+            liveRunProgress: Number(run.progress ?? (isRunning ? 0.05 : 1)),
+            liveRunSteps: run.steps || [],
+            liveRunLogs: run.logs || [],
+          });
+          if (!isRunning) {
+            get().disconnectStudyStream();
+          }
+        } catch {
+          // ignore malformed SSE JSON
+        }
+      });
+
+      es.addEventListener('run_update', (ev: MessageEvent) => {
+        _lastSseEventAt = Date.now();
+        try {
+          const payload = JSON.parse(ev.data);
+          set((s) => ({
+            liveRunStudyId: studyId,
+            liveRunActive: true,
+            liveRunStatus: payload.status || 'RUNNING',
+            liveRunProgress: typeof payload.progress === 'number' ? payload.progress : s.liveRunProgress,
+            liveRunSteps: Array.isArray(payload.steps) ? payload.steps : s.liveRunSteps,
+            liveRunLogs: _appendUniqueLog(s.liveRunLogs, payload.log),
+          }));
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('run_complete', (ev: MessageEvent) => {
+        _lastSseEventAt = Date.now();
+        try {
+          const payload = JSON.parse(ev.data);
+          set((s) => ({
+            liveRunStudyId: studyId,
+            liveRunSteps: Array.isArray(payload.steps) ? payload.steps : s.liveRunSteps,
+            liveRunLogs: _appendUniqueLog(s.liveRunLogs, payload.log),
+          }));
+        } catch {
+          // ignore
+        }
+        finishStream('COMPLETED');
+      });
+
+      es.addEventListener('run_failed', (ev: MessageEvent) => {
+        _lastSseEventAt = Date.now();
+        try {
+          const payload = JSON.parse(ev.data);
+          set((s) => ({
+            liveRunStudyId: studyId,
+            liveRunLogs: _appendUniqueLog(
+              s.liveRunLogs,
+              payload.log || {
+                ts: new Date().toTimeString().slice(0, 8),
+                level: 'ERROR',
+                stage: 'FAILED',
+                message: payload.error || 'Workflow failed',
+              }
+            ),
+          }));
+        } catch {
+          // ignore
+        }
+        finishStream('FAILED');
+      });
+    } catch {
+      // Fallback poller below handles environments where EventSource fails
+    }
+
+    // Resilient poll fallback in case reverse proxy buffers SSE chunks
+    let pollTicks = 0;
+    _activePollTimer = setInterval(async () => {
+      pollTicks += 1;
+      if (_streamingStudyId !== studyId || pollTicks > 120) {
+        get().disconnectStudyStream();
+        return;
+      }
+      if (Date.now() - _lastSseEventAt < 2800 && get().liveRunLogs.length > 0) return;
+      try {
+        const detail = await api.getStudy(studyId);
+        const latest = (detail.runs || [])[0];
+        if (!latest) return;
+        const isRunning = latest.status === 'RUNNING';
+        set({
+          liveRunStudyId: studyId,
+          liveRunActive: isRunning,
+          liveRunStatus: latest.status,
+          liveRunProgress: Number(latest.progress ?? (isRunning ? 0.1 : 1)),
+          liveRunSteps: latest.steps || [],
+          liveRunLogs: latest.logs || [],
+        });
+        if (latest.status === 'COMPLETED' || latest.status === 'FAILED') {
+          finishStream(latest.status);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 2500);
+  },
+
   bootstrapBackend: async () => {
     if (get().bootstrapped) return;
     set({ bootstrapped: true });
@@ -465,7 +664,10 @@ export const usePFStore = create<PFState>((set, get) => ({
     }
   },
 
-  selectStudy: async (studyId: string) => {
+  selectStudy: async (studyId: string, skipAutostart = false) => {
+    if (_streamingStudyId && _streamingStudyId !== studyId) {
+      get().disconnectStudyStream();
+    }
     try {
       window.localStorage.setItem('petroflow-active-study', studyId);
     } catch {
@@ -478,8 +680,10 @@ export const usePFStore = create<PFState>((set, get) => ({
       const msgs = (msgRes.messages || []).map(persistedToUiMessage);
       if (msgs.length > 0) {
         set({ messages: msgs });
-      } else {
+      } else if (!skipAutostart) {
         await get().triggerAutostart(studyId, 'open');
+      } else {
+        set({ messages: [] });
       }
     } catch {
       // keep existing messages
@@ -494,6 +698,10 @@ export const usePFStore = create<PFState>((set, get) => ({
     try {
       const detail = await api.getStudy(id);
       const st = detail.study;
+      const latestRun = (detail.runs || [])[0];
+      const latestIsRunning = latestRun?.status === 'RUNNING' || st.status === 'RUNNING';
+      const syncLiveFromSnapshot =
+        get().liveRunStudyId !== st.id || !get().liveRunActive || !latestIsRunning;
       set({
         backendOnline: true,
         activeStudyId: st.id,
@@ -502,7 +710,20 @@ export const usePFStore = create<PFState>((set, get) => ({
         activeStudy: st,
         activeRuns: detail.runs || [],
         activeApprovals: detail.approvals || [],
+        ...(syncLiveFromSnapshot
+          ? {
+              liveRunStudyId: st.id,
+              liveRunActive: Boolean(latestIsRunning),
+              liveRunStatus: latestRun?.status || (st.status === 'RUNNING' ? 'RUNNING' : 'IDLE'),
+              liveRunProgress: Number(latestRun?.progress ?? (st.status === 'COMPLETED' ? 1 : 0)),
+              liveRunSteps: latestRun?.steps || [],
+              liveRunLogs: latestRun?.logs || [],
+            }
+          : {}),
       });
+      if (latestIsRunning) {
+        get().connectStudyStream(st.id);
+      }
 
       // Fetch rich engineering artifacts in parallel (ignore 404 when study hasn't simulated yet)
       const [grid, corr, scen, rig, nodal] = await Promise.all([
@@ -541,18 +762,30 @@ export const usePFStore = create<PFState>((set, get) => ({
   launchActiveSimulation: async (workflow = 'full_fdp') => {
     const id = get().activeStudyId;
     if (!id || id === 'kestrel-demo') return;
-    await api.startRun(id, workflow);
-    await get().refreshActiveStudy(id);
-    // Poll briefly until completed
-    for (let i = 0; i < 15; i++) {
-      await new Promise((r) => setTimeout(r, 1200));
-      await get().refreshActiveStudy(id);
-      const latest = get().activeRuns[0];
-      if (!latest || latest.status === 'COMPLETED' || latest.status === 'FAILED') {
-        await get().loadLiveStudies();
-        break;
-      }
+    const nowTs = new Date().toTimeString().slice(0, 8);
+    set({
+      liveRunStudyId: id,
+      liveRunActive: true,
+      liveRunStatus: 'RUNNING',
+      liveRunProgress: 0.02,
+      liveRunLogs: [
+        {
+          ts: nowTs,
+          level: 'INFO',
+          stage: 'LAUNCH',
+          message: `Launching autonomous ${workflow} pipeline — streaming live decisions...`,
+        },
+      ],
+      agentCollapsed: false,
+    });
+    const started = await api.startRun(id, workflow);
+    if (started?.run) {
+      set((s) => ({
+        activeRuns: [started.run, ...s.activeRuns.filter((r) => r.id !== started.run.id)],
+        liveRunSteps: started.run.steps || s.liveRunSteps,
+      }));
     }
+    get().connectStudyStream(id);
   },
 
   selectedWells: [],
@@ -595,20 +828,27 @@ export const usePFStore = create<PFState>((set, get) => ({
   sendingStage: '',
 
   triggerAutostart: async (studyId: string, trigger = 'open') => {
-    set({ sending: true });
+    set({
+      sending: true,
+      sendingStage:
+        trigger === 'upload'
+          ? 'Auditing uploaded files, checking INCLUDE dependencies & preparing engineering brief...'
+          : 'Inspecting study QC, 3D model state & simulation summary...',
+    });
     try {
       const res = await api.autostartAgent(studyId, trigger);
       const msgs = (res.messages || []).map(persistedToUiMessage);
       set({
         messages: msgs,
         sending: false,
+        sendingStage: '',
         activePopup: res.reply?.popup || null,
       });
       if (res.reply?.refresh_study) {
         await get().refreshActiveStudy(studyId);
       }
     } catch {
-      set({ sending: false });
+      set({ sending: false, sendingStage: '' });
     }
   },
 

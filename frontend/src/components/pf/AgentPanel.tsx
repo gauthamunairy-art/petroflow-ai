@@ -22,9 +22,11 @@ import {
   Sparkles,
   AlertTriangle,
   X,
+  Activity,
+  CheckCircle2,
 } from 'lucide-react';
 import { AgentMessage, AgentMode, ScreenSlug, usePFStore } from '@/lib/pfStore';
-import { fmtCurrencyMM } from '@/lib/v2api';
+import { fmtCurrencyMM, RunLogEntry, RunStep } from '@/lib/v2api';
 import { AgentMarkdown } from './AgentMarkdown';
 import { ChatInlineWidgets } from './ChatInlineWidgets';
 
@@ -138,6 +140,135 @@ function ThinkingTrailBlock({ msg }: { msg: AgentMessage }) {
   );
 }
 
+function LiveDecisionTrailCard({
+  active,
+  status,
+  progress,
+  steps,
+  logs,
+}: {
+  active: boolean;
+  status: string;
+  progress: number;
+  steps: RunStep[];
+  logs: RunLogEntry[];
+}) {
+  const [open, setOpen] = useState(active);
+  const logBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (active) setOpen(true);
+  }, [active]);
+
+  useEffect(() => {
+    if (open && logBoxRef.current) {
+      logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
+    }
+  }, [logs.length, open]);
+
+  if (!active && logs.length === 0) return null;
+
+  const pct = Math.max(2, Math.min(100, Math.round((progress || 0) * 100)));
+  const runningStep = steps.find((s) => s.status === 'RUNNING');
+  const doneCount = steps.filter((s) => s.status === 'DONE').length;
+
+  return (
+    <div
+      className={`rounded-[12px] border transition-colors ${
+        active
+          ? 'border-gold/50 bg-basin/85'
+          : status === 'FAILED'
+          ? 'border-fault/40 bg-basin/70'
+          : 'border-line bg-basin/60'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {active ? (
+            <Activity className="h-3.5 w-3.5 text-gold pf-breathe shrink-0" />
+          ) : status === 'FAILED' ? (
+            <AlertTriangle className="h-3.5 w-3.5 text-fault shrink-0" />
+          ) : (
+            <CheckCircle2 className="h-3.5 w-3.5 text-flow-soft shrink-0" />
+          )}
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-ink truncate">
+                {active ? 'Autonomous Pipeline · Live Decisions' : 'Last Pipeline Decision Trail'}
+              </span>
+              {active && (
+                <span className="rounded-full bg-gold/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-gold shrink-0">
+                  LIVE {pct}%
+                </span>
+              )}
+              {!active && status === 'COMPLETED' && (
+                <span className="rounded-full bg-flow/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-flow-soft shrink-0">
+                  {logs.length} steps
+                </span>
+              )}
+            </div>
+            <div className="text-[10px] text-slate truncate">
+              {runningStep
+                ? `${runningStep.label}${runningStep.detail ? ` — ${runningStep.detail}` : ''}`
+                : steps.length > 0
+                ? `${doneCount}/${steps.length} physics & agent stages · ${status}`
+                : `${logs.length} decision log(s)`}
+            </div>
+          </div>
+        </div>
+        {open ? (
+          <ChevronDown className="h-3.5 w-3.5 text-slate shrink-0" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 text-slate shrink-0" />
+        )}
+      </button>
+
+      {active && (
+        <div className="px-3 pb-2">
+          <div className="h-1 w-full rounded-full bg-raised overflow-hidden">
+            <div className="h-full bg-gold transition-all duration-300" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+      )}
+
+      {open && (
+        <div
+          ref={logBoxRef}
+          className="border-t border-line/70 px-3 py-2 max-h-[190px] overflow-y-auto font-mono text-[10px] space-y-1.5"
+        >
+          {logs.length === 0 ? (
+            <div className="text-slate">Waiting for pipeline telemetry...</div>
+          ) : (
+            logs.map((entry, idx) => {
+              const lvlCls =
+                entry.level === 'ERROR'
+                  ? 'text-fault'
+                  : entry.level === 'WARN'
+                  ? 'text-amber-300'
+                  : entry.level === 'DECISION'
+                  ? 'text-gold'
+                  : 'text-flow-soft';
+              return (
+                <div key={`${entry.ts}-${idx}`} className="flex items-start gap-1.5 leading-snug">
+                  <span className="text-muted shrink-0">{entry.ts}</span>
+                  {entry.stage && (
+                    <span className={`font-semibold shrink-0 ${lvlCls}`}>[{entry.stage}]</span>
+                  )}
+                  <span className="text-ink/90 break-words">{entry.message}</span>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AgentPanel({ screen }: { screen: ScreenSlug }) {
   const router = useRouter();
   const collapsed = usePFStore((s) => s.agentCollapsed);
@@ -162,6 +293,14 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
   const clearPendingRoute = usePFStore((s) => s.clearPendingRoute);
   const backendOnline = usePFStore((s) => s.backendOnline);
   const activeStudyName = usePFStore((s) => s.activeStudyName);
+  const activeStudyId = usePFStore((s) => s.activeStudyId);
+  const liveRunActive = usePFStore((s) => s.liveRunActive);
+  const liveRunStudyId = usePFStore((s) => s.liveRunStudyId);
+  const liveRunStatus = usePFStore((s) => s.liveRunStatus);
+  const liveRunProgress = usePFStore((s) => s.liveRunProgress);
+  const liveRunSteps = usePFStore((s) => s.liveRunSteps);
+  const liveRunLogs = usePFStore((s) => s.liveRunLogs);
+  const showLiveTrail = liveRunStudyId === activeStudyId && (liveRunActive || liveRunLogs.length > 0);
 
   const [input, setInput] = useState('');
   const [modeOpen, setModeOpen] = useState(false);
@@ -385,6 +524,16 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
       {/* Airy, Borderless Conversation Stream */}
       <div ref={scrollRef} className={`flex-1 overflow-y-auto px-3.5 sm:px-6 ${shortLandscape ? 'py-2.5' : 'py-5'}`}>
         <div className={`${shortLandscape ? 'space-y-4' : 'space-y-6'} ${expanded ? 'mx-auto max-w-[820px]' : ''}`}>
+          {showLiveTrail && (
+            <LiveDecisionTrailCard
+              active={liveRunActive}
+              status={liveRunStatus}
+              progress={liveRunProgress}
+              steps={liveRunSteps}
+              logs={liveRunLogs}
+            />
+          )}
+
           {messages.length === 0 && !sending && (
             <div className="pt-6 space-y-5">
               <div className="space-y-1.5">

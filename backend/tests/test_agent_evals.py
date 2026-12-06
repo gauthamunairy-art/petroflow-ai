@@ -16,8 +16,8 @@ def test_agent_eval_suite_100_percent():
     eval_run = asyncio.run(run_agent_eval_suite(persist=False))
     failed = [r for r in eval_run["results"] if not r["passed"]]
     assert not failed, f"Agent eval failures: {failed}"
-    assert eval_run["total_cases"] == 10
-    assert eval_run["passed_cases"] == 10
+    assert eval_run["total_cases"] >= 11
+    assert eval_run["passed_cases"] == eval_run["total_cases"]
     assert eval_run["score_pct"] == 100.0
     assert eval_run["metrics"]["tool_selection_accuracy_pct"] == 100.0
     assert eval_run["metrics"]["numeric_groundedness_pct"] == 100.0

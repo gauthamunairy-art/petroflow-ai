@@ -343,5 +343,165 @@ def test_opm_github_deck_download_and_callback_hmac():
         assert st["solver_tier"] == "opm_flow_verified"
         assert st["summary"]["solver_tier"] == "opm_flow_verified"
         assert st["summary"]["npv_mmusd"] > 0
+        # Phase 0 Credibility Check: NEVER fabricate 0.0 mass-balance error when PRT didn't report one
+        assert st["results"]["opm_base_run"]["metrics"]["material_balance_error"] is None
     finally:
         tc.delete(f"/api/v1/studies/{sid}")
+
+
+def test_base_opm_callback_never_overwrites_optimized_case():
+    """§15 Days 1–2 #3: A base OPM callback must NEVER overwrite optimization.optimal_sim timeseries."""
+    from fastapi.testclient import TestClient
+    from petroflow.api.app import _opm_hmac, app
+    from petroflow.core.store import store
+
+    tc = TestClient(app)
+    r = tc.post("/api/v1/studies", json={"name": "No Overwrite Test", "field_name": "SPE1", "unit_system": "FIELD"})
+    sid = r.json()["study"]["id"]
+    run_id = "opm_noover_1"
+    try:
+        # Seed distinct optimized timeseries
+        orig_opt_oil = [9999.0, 8888.0, 7777.0]
+        store.update_study(
+            sid,
+            results={
+                "simulation": {"timeseries": {"days": [0, 365, 730], "oil_rate_sm3d": [1000.0, 900.0, 800.0]}, "metrics": {"recovery_factor": 0.20}},
+                "optimization": {
+                    "optimal_sim": {"solver_tier": "screening_simulator", "timeseries": {"days": [0, 365, 730], "oil_rate_sm3d": orig_opt_oil}, "metrics": {"recovery_factor": 0.31}},
+                    "economics": {"npv_mmusd": 555.5},
+                    "base_economics": {"npv_mmusd": 400.0},
+                },
+            },
+        )
+        sig = _opm_hmac("callback", sid, run_id)
+        cb = {
+            "study_id": sid,
+            "run_id": run_id,
+            "case_variant": "base",
+            "converged": True,
+            "prt_diagnostics": {"run_status": "succeeded", "converged": True},
+            "metrics": {"ooip_sm3": 5e6, "cum_oil_sm3": 1e6, "recovery_factor": 0.22, "final_water_cut": 0.1, "material_balance_error": None},
+            "timeseries": {
+                "days": [0.0, 365.0, 730.0],
+                "oil_rate_sm3d": [1200.0, 1100.0, 950.0],
+                "water_rate_sm3d": [0.0, 20.0, 50.0],
+                "gas_rate_sm3d": [100000.0, 110000.0, 120000.0],
+                "water_inj_rate_sm3d": [0.0, 0.0, 0.0],
+                "water_cut": [0.0, 0.02, 0.05],
+                "avg_pressure_bar": [300.0, 280.0, 260.0],
+                "cum_oil_sm3": [0.0, 400000.0, 750000.0],
+            },
+        }
+        res = tc.post("/api/v1/opm/callback", json=cb, headers={"X-PetroFlow-Signature": sig})
+        assert res.status_code == 200
+        st = store.get_study(sid)
+        assert st["results"]["optimization"]["optimal_sim"]["timeseries"]["oil_rate_sm3d"] == orig_opt_oil
+        assert st["results"]["optimization"]["opm_verified"] is False
+        assert st["results"]["opm_base_run"]["converged"] is True
+        assert "tier_agreement_base" in st["results"]
+
+        # Verify Summary-Vector Browser API returns separate cases
+        vec_r = tc.get(f"/api/v1/studies/{sid}/vectors")
+        assert vec_r.status_code == 200
+        assert "FOPR" in vec_r.json()["available_keys"]
+        assert "opm_base" in vec_r.json()["cases"]
+    finally:
+        tc.delete(f"/api/v1/studies/{sid}")
+
+
+def test_phase1_to_6_overrides_cache_sensitivity_surrogate_and_agents():
+    from petroflow.agents import (
+        ArtifactStore,
+        Plan,
+        WorkOrder,
+        build_default_plan,
+        diagnose_opm_run,
+        run_independent_verifier,
+        validate_plan,
+    )
+    from petroflow.hm import gaspari_cohn, run_sensitivity_screening
+    from petroflow.sim.engines import (
+        Completion,
+        NewWell,
+        OpmRunCache,
+        ProducerControl,
+        SchedulePatch,
+        compute_run_cache_key,
+        insert_include_directive,
+    )
+    from petroflow.sim.surrogate import train_and_validate_surrogate
+
+    # 1. Typed SchedulePatch + non-destructive INCLUDE
+    patch = SchedulePatch(
+        wells=[NewWell(name="INF1", i=4, j=5, phase="OIL")],
+        completions=[Completion(well="INF1", i=4, j=5, k1=1, k2=3)],
+        producers=[ProducerControl(well="INF1", control_mode="BHP", bhp=110.0)],
+    )
+    inc = patch.to_eclipse_inc()
+    assert "WCONPROD" in inc and "'INF1' 'OPEN' 'BHP' 1* 1* 1* 1* 1* 110.00" in inc
+    patched_deck = insert_include_directive("GRID\nPORO\n/\nPROPS\n", "overrides.inc", section="GRID")
+    assert "'overrides.inc'" in patched_deck
+
+    # 2. SHA-256 Run Cache hit/miss
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        (tmp / "SPE1.DATA").write_text("RUNSPEC\n", encoding="utf-8")
+        cache = OpmRunCache(tmp / "cache")
+        k1 = compute_run_cache_key(tmp, overrides_text="PERMX 1.2")
+        assert cache.get(k1) is None
+        cache.put(k1, {"npv": 100.0})
+        hit = cache.get(k1)
+        assert hit is not None and hit["cache_hit"] is True and hit["npv"] == 100.0
+
+        # 3. ArtifactStore immutable SHA-256
+        astore = ArtifactStore(tmp / "study")
+        ref = astore.put("test_kind", {"v": 42})
+        assert astore.get(ref.artifact_id) == {"v": 42}
+
+        # 4. Run Doctor classification + non-destructive TUNING include
+        doc_miss = diagnose_opm_run("st1", "r1", {"run_status": "failed_input", "first_error_line": "Include file MISSING.INC not found"})
+        assert doc_miss.failure_class == "input_missing_file" and doc_miss.retry_allowed is False
+        doc_div = diagnose_opm_run("st1", "r2", {"run_status": "failed_convergence", "n_timestep_cuts": 8, "newton_failures": 4, "problem_wells": ["PROD-1"]}, output_dir=tmp / "doc")
+        assert doc_div.failure_class == "diverged_near_well" and doc_div.retry_allowed is True and "TUNING" in (doc_div.proposed_include_inc or "")
+        assert (tmp / "doc" / "doctor_report.json").exists()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # 5. Gaspari-Cohn & Sensitivity Screening
+    assert abs(float(gaspari_cohn(0.0, 1.0)) - 1.0) < 1e-9
+    assert float(gaspari_cohn(2.5, 1.0)) == 0.0
+    sens = run_sensitivity_screening(_make_box_grid(6, 6, 2), {"swi": 0.22, "sor": 0.22}, n_samples=8)
+    assert len(sens["ranking"]) == 6 and len(sens["influential_params"]) >= 1
+
+    # 6. GP Surrogate K-fold validation gate
+    rng = np.random.default_rng(1)
+    X_lin = rng.uniform(0.0, 1.0, size=(16, 2))
+    y_lin = 100.0 * X_lin[:, 0] - 40.0 * X_lin[:, 1] + 50.0
+    gp, rep = train_and_validate_surrogate(X_lin, y_lin, r2_gate=0.80, rel_rmse_gate_pct=12.0)
+    assert gp is not None and rep["gate_passed"] is True and rep["cv_r2"] > 0.90
+
+    # 7. Planner DAG validation (accept valid default plan, reject cyclic plan!)
+    good_plan = build_default_plan("st1", has_history=True, qc_complete=True, max_sim_budget=140)
+    ok, errs = validate_plan(good_plan, available_artifacts={"deck", "history"}, max_sim_budget=140)
+    assert ok is True, errs
+
+    cyc_plan = Plan(
+        study_id="st1",
+        orders=[
+            WorkOrder(id="a", study_id="st1", task="qc_deck", agent="qc", objective="x", depends_on=["b"]),
+            WorkOrder(id="b", study_id="st1", task="init_qc", agent="pvt_scal", objective="y", depends_on=["a"]),
+        ],
+    )
+    ok_cyc, errs_cyc = validate_plan(cyc_plan, available_artifacts={"deck"}, max_sim_budget=140)
+    assert ok_cyc is False and any("cycle" in e.lower() for e in errs_cyc)
+
+    # 8. Independent Verifier vetoes inverted PRMS ordering
+    bad_ver = run_independent_verifier({
+        "solver_tier": "screening_simulator",
+        "init_qc": {"passed": True, "foip_diff_pct": 0.1},
+        "optimization": {
+            "optimal_sim": {"metrics": {"material_balance_error": 0.001, "final_water_cut": 0.4, "final_pressure_bar": 200.0}},
+            "uncertainty": {"npv_p90_mmusd": 200.0, "npv_p50_mmusd": 150.0, "npv_p10_mmusd": 100.0},
+        },
+    })
+    assert bad_ver["veto_triggered"] is True and bad_ver["all_passed"] is False

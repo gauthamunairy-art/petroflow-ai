@@ -14,6 +14,8 @@ export function NewStudyModal() {
   const loadLiveStudies = usePFStore((s) => s.loadLiveStudies);
   const selectStudy = usePFStore((s) => s.selectStudy);
   const triggerAutostart = usePFStore((s) => s.triggerAutostart);
+  const connectStudyStream = usePFStore((s) => s.connectStudyStream);
+  const setAgentCollapsed = usePFStore((s) => s.setAgentCollapsed);
   const backendOnline = usePFStore((s) => s.backendOnline);
 
   const [tab, setTab] = useState<'upload' | 'datasets'>('upload');
@@ -74,14 +76,17 @@ export function NewStudyModal() {
       }
 
       if (autoRun && qcComplete) {
-        setStatusMsg('QC passed! Launching 3D TPFA-IMPES simulation & SPE-PRMS FDP...');
+        setStatusMsg('QC passed! Launching autonomous 3D pipeline & live decision stream...');
         await api.startRun(study.id, 'full_fdp').catch(() => null);
       }
 
-      setStatusMsg('Handing control to PetroFlow Autonomous Agent...');
+      setStatusMsg('Opening workspace & live Agent decision trail...');
       await loadLiveStudies();
-      await selectStudy(study.id);
-      await triggerAutostart(study.id, 'upload');
+      setAgentCollapsed(false);
+      await selectStudy(study.id, true);
+      if (autoRun && qcComplete) {
+        connectStudyStream(study.id);
+      }
 
       setBusy(false);
       setStatusMsg(null);
@@ -90,6 +95,8 @@ export function NewStudyModal() {
       setFiles([]);
       setOpen(false);
       router.push(qcComplete ? '/workspace' : '/workspace/data-hub');
+      // Run autostart agent audit in background so user immediately sees live pipeline decisions on screen
+      void triggerAutostart(study.id, 'upload');
     } catch (err) {
       setBusy(false);
       setStatusMsg(null);
@@ -104,12 +111,14 @@ export function NewStudyModal() {
     try {
       const res = await api.createFromDataset(datasetId, true);
       await loadLiveStudies();
-      await selectStudy(res.study.id);
-      await triggerAutostart(res.study.id, 'upload');
+      setAgentCollapsed(false);
+      await selectStudy(res.study.id, true);
+      connectStudyStream(res.study.id);
       setBusy(false);
       setStatusMsg(null);
       setOpen(false);
       router.push('/workspace');
+      void triggerAutostart(res.study.id, 'upload');
     } catch (err) {
       setBusy(false);
       setStatusMsg(null);

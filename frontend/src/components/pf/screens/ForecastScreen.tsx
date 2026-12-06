@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
-import { Download } from 'lucide-react';
+import { Download, Search } from 'lucide-react';
 import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
 import { EChartBox, useChartPalette } from '@/components/pf/EChartBox';
 import { KESTREL_WELLS, generateForecastSeries } from '@/lib/kestrelDemo';
@@ -18,6 +18,75 @@ export function ForecastScreen() {
   const selectedWells = usePFStore((s) => s.selectedWells);
   const toggleWell = usePFStore((s) => s.toggleWell);
   const clearWells = usePFStore((s) => s.clearWells);
+
+  // Phase 7 P0 Summary-Vector Browser state (§18.5 A)
+  const [viewMode, setViewMode] = useState<'dashboard' | 'vectors'>('dashboard');
+  const [vecQuery, setVecQuery] = useState('');
+  const [selectedVec, setSelectedVec] = useState('FOPR');
+  const [vecData, setVecData] = useState<{
+    available_keys: string[];
+    cases: Record<string, { label: string; tier: string; days: number[]; vectors: Record<string, number[]>; units: Record<string, string> }>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (viewMode !== 'vectors' || !activeStudyId || activeStudyId === 'kestrel-demo') return;
+    api
+      .getVectors(activeStudyId)
+      .then((res) => {
+        setVecData({ available_keys: res.available_keys, cases: res.cases });
+        if (res.available_keys.length > 0 && !res.available_keys.includes(selectedVec)) {
+          setSelectedVec(res.available_keys[0]!);
+        }
+      })
+      .catch(() => null);
+  }, [viewMode, activeStudyId]);
+
+  const filteredVecKeys = useMemo(() => {
+    const all = vecData?.available_keys || ['FOPR', 'FWPR', 'FGPR', 'FWIR', 'FOPT', 'FWCT', 'FPR'];
+    if (!vecQuery.trim()) return all;
+    const q = vecQuery.trim().toUpperCase();
+    return all.filter((k) => k.toUpperCase().includes(q));
+  }, [vecData, vecQuery]);
+
+  const vectorBrowserOpt: EChartsOption = useMemo(() => {
+    if (!vecData) {
+      return {
+        backgroundColor: 'transparent',
+        title: { text: 'Loading summary vectors...', left: 'center', top: 'middle', textStyle: { color: pal.slate, fontSize: 12 } },
+      };
+    }
+    const palette = [pal.flow, pal.gold, '#34d399', '#60a5fa', '#f472b6'];
+    const series: any[] = [];
+    let unitLbl = '';
+    Object.entries(vecData.cases).forEach(([, c], idx) => {
+      const vals = c.vectors[selectedVec];
+      if (!vals || !vals.length) return;
+      if (!unitLbl && c.units[selectedVec]) unitLbl = c.units[selectedVec];
+      const isHist = c.tier === 'measured_history';
+      series.push({
+        name: `${c.label} (${c.tier === 'opm_flow_verified' ? 'OPM' : isHist ? 'Obs' : 'Proxy'})`,
+        type: isHist ? 'scatter' : 'line',
+        smooth: !isHist,
+        symbol: isHist ? 'circle' : 'none',
+        symbolSize: isHist ? 6 : 0,
+        data: c.days.map((d, i) => [Number((d / 365.25).toFixed(2)), vals[i]]),
+        lineStyle: !isHist
+          ? { color: palette[idx % palette.length], width: c.tier === 'opm_flow_verified' ? 2.6 : 1.9, type: c.label.includes('Base') ? 'dashed' : 'solid' }
+          : undefined,
+        itemStyle: { color: palette[idx % palette.length] },
+      });
+    });
+    return {
+      backgroundColor: 'transparent',
+      grid: { left: 60, right: 20, top: 38, bottom: 32 },
+      tooltip: { trigger: 'axis', backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
+      legend: { top: 2, left: 56, textStyle: { color: pal.slate, fontSize: 10 } },
+      xAxis: { type: 'value', name: 'Time (years)', nameLocation: 'middle', nameGap: 20, nameTextStyle: { color: pal.slate, fontSize: 9.5 }, axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
+      yAxis: { type: 'value', name: unitLbl || selectedVec, nameTextStyle: { color: pal.slate, fontSize: 9.5 }, axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
+      dataZoom: [{ type: 'inside' }],
+      series,
+    };
+  }, [vecData, selectedVec, pal]);
 
   const optSim = activeStudy?.results?.optimization?.optimal_sim || activeStudy?.results?.simulation;
   const baseSim = activeStudy?.results?.simulation;
@@ -217,17 +286,73 @@ export function ForecastScreen() {
             </div>
           </div>
 
-          {activeStudy?.results && (
-            <a
-              href={api.exportUrl(activeStudyId, 'csv')}
-              className="pf-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1 text-xs"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export CSV</span>
-            </a>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-full border border-line bg-basin p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setViewMode('dashboard')}
+                className={`rounded-full px-3 py-1 font-medium transition-colors ${viewMode === 'dashboard' ? 'bg-flow text-on-flow font-semibold' : 'text-slate hover:text-ink'}`}
+              >
+                Forecast Grid
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('vectors')}
+                className={`rounded-full px-3 py-1 font-medium transition-colors ${viewMode === 'vectors' ? 'bg-flow text-on-flow font-semibold' : 'text-slate hover:text-ink'}`}
+              >
+                Summary-Vector Browser
+              </button>
+            </div>
+            {activeStudy?.results && (
+              <a
+                href={api.exportUrl(activeStudyId, 'csv')}
+                className="pf-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1 text-xs"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export CSV</span>
+              </a>
+            )}
+          </div>
         </div>
 
+        {viewMode === 'vectors' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-4">
+            <div className="pf-card p-3 space-y-2.5">
+              <div className="flex items-center gap-2 rounded-[8px] border border-line bg-basin px-2.5 py-1.5">
+                <Search className="h-3.5 w-3.5 text-slate shrink-0" />
+                <input
+                  value={vecQuery}
+                  onChange={(e) => setVecQuery(e.target.value)}
+                  placeholder="Filter FOPR, FPR, WOPR..."
+                  className="w-full bg-transparent text-xs text-ink placeholder:text-slate focus:outline-none"
+                />
+              </div>
+              <div className="max-h-[420px] overflow-y-auto space-y-1">
+                {filteredVecKeys.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setSelectedVec(k)}
+                    className={`w-full text-left rounded-[8px] px-2.5 py-1.5 font-mono text-[11px] transition-colors ${
+                      selectedVec === k ? 'bg-flow text-on-flow font-semibold' : 'text-ink hover:bg-raised'
+                    }`}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="pf-card p-4">
+              <EChartBox
+                title={`Vector: ${selectedVec} (Multi-Case & Tier Comparison)`}
+                option={vectorBrowserOpt}
+                height={430}
+                toolbar
+                explainScreen="forecast"
+              />
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
           <div className="pf-card p-3.5">
             <EChartBox
@@ -314,6 +439,7 @@ export function ForecastScreen() {
             />
           </div>
         </div>
+        )}
       </div>
     </PetroFlowShell>
   );

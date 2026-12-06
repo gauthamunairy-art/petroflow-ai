@@ -11,53 +11,47 @@ from typing import Any
 from fpdf import FPDF
 
 from petroflow import __version__
+from petroflow.sim.engines.overrides import (
+    Completion,
+    InjectorControl,
+    NewWell,
+    ProducerControl,
+    SchedulePatch,
+)
 
 
 def generate_schedule_patch(study: dict[str, Any]) -> str:
-    """Generate a syntax-valid ECLIPSE/OPM SCHEDULE include patch for recommended infill wells."""
+    """Generate a strict typed-schema ECLIPSE/OPM SCHEDULE include patch (Phase 2.1 exact WCONPROD order)."""
     results = study.get("results") or {}
     opt = results.get("optimization") or {}
     rec_wells = opt.get("recommended_wells") or []
     opt_sim = opt.get("optimal_sim") or results.get("simulation") or {}
     wells = rec_wells if rec_wells else (opt_sim.get("wells") or [])[:4]
 
-    lines = [
-        "-- ============================================================================",
-        f"-- PetroFlow AI v{__version__} — Conceptual Infill SCHEDULE Patch",
-        f"-- Study: {study.get('name')} ({study.get('id')})",
-        f"-- Solver Tier: {results.get('solver_tier', 'unknown')}",
-        "-- NOTE: Conceptual placement; verify with full-physics OPM Flow before execution.",
-        "-- ============================================================================",
-        "",
-        "WELSPECS",
-    ]
+    patch = SchedulePatch()
     for w in wells:
-        phase = "WATER" if w.get("type") == "INJECTOR" else "OIL"
-        lines.append(f"  '{w['name']}'  'G1'  {int(w['i']) + 1}  {int(w['j']) + 1}  1*  '{phase}' /")
-    lines.append("/")
-    lines.append("")
-    lines.append("COMPDAT")
-    for w in wells:
-        k1 = int(w.get("k1", 0)) + 1
-        k2 = int(w.get("k2", 2)) + 1
-        lines.append(f"  '{w['name']}'  {int(w['i']) + 1}  {int(w['j']) + 1}  {k1}  {k2}  'OPEN'  2*  0.22 /")
-    lines.append("/")
-    lines.append("")
-    lines.append("WCONPROD")
-    for w in wells:
-        if w.get("type") != "INJECTOR":
-            bhp = float(w.get("bhp_bar", 100.0))
-            lines.append(f"  '{w['name']}'  'OPEN'  'BHP'  5*  {bhp:.1f} /")
-    lines.append("/")
-    lines.append("")
-    lines.append("WCONINJE")
-    for w in wells:
-        if w.get("type") == "INJECTOR":
-            bhp = float(w.get("bhp_bar", 360.0))
-            lines.append(f"  '{w['name']}'  'WATER'  'OPEN'  'BHP'  2*  {bhp:.1f} /")
-    lines.append("/")
-    lines.append("")
-    return "\n".join(lines)
+        is_inj = w.get("type") == "INJECTOR"
+        wi = max(1, int(w.get("i", 0)) + 1)
+        wj = max(1, int(w.get("j", 0)) + 1)
+        k1 = max(1, int(w.get("k1", 0)) + 1)
+        k2 = max(k1, int(w.get("k2", 2)) + 1)
+        wname = str(w.get("name", "INF1"))[:16]
+        patch.wells.append(NewWell(name=wname, group="G1", i=wi, j=wj, phase="WATER" if is_inj else "OIL"))
+        patch.completions.append(Completion(well=wname, i=wi, j=wj, k1=k1, k2=k2, status="OPEN", wellbore_diam_m=0.2159))
+        if is_inj:
+            patch.injectors.append(
+                InjectorControl(well=wname, fluid="WATER", status="OPEN", control_mode="BHP", bhp=max(50.0, float(w.get("bhp_bar", 360.0))))
+            )
+        else:
+            patch.producers.append(
+                ProducerControl(well=wname, status="OPEN", control_mode="BHP", bhp=max(20.0, float(w.get("bhp_bar", 100.0))))
+            )
+
+    header = (
+        f"PetroFlow AI v{__version__} - Study {study.get('name')} ({study.get('id')}) "
+        f"| Tier: {results.get('solver_tier', 'unknown')}"
+    )
+    return patch.to_eclipse_inc(header_comment=header)
 
 
 def generate_timeseries_csv(study: dict[str, Any]) -> str:
@@ -163,8 +157,15 @@ def generate_pdf_brief(study: dict[str, Any]) -> bytes:
     metrics = sim.get("metrics") or {}
 
     hm_status = hm.get("status", "NOT_RUN")
+    opm_base_ok = bool((results.get("opm_base_run") or {}).get("converged"))
+    opm_rec_ok = bool((results.get("opm_recommended_run") or {}).get("converged"))
     solver_tier = results.get("solver_tier", "N/A")
-    fidelity_label = "OPM Flow Verified" if solver_tier == "opm_flow_verified" else "Screening Proxy (2-Phase IMPES)"
+    base_fidelity = "OPM Flow Verified" if opm_base_ok else "Screening Proxy (2-Phase IMPES)"
+    rec_fidelity = "OPM Flow Verified" if opm_rec_ok else "Screening Proxy (not yet OPM verified)"
+    mb_val = metrics.get("material_balance_error")
+    wmb_val = metrics.get("water_balance_error")
+    mb_str = f"{mb_val:.5f}" if isinstance(mb_val, (int, float)) else "not computed"
+    wmb_str = f"{wmb_val:.5f}" if isinstance(wmb_val, (int, float)) else "not computed"
 
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
@@ -172,9 +173,9 @@ def generate_pdf_brief(study: dict[str, Any]) -> bytes:
 
     pdf.set_font("Helvetica", "B", 16)
     pdf.cell(0, 10, _latin1("PetroFlow AI - Field Development Decision Brief"), ln=True)
-    # Mandatory Phase 9 Page-1 Headline Banner
+    # Mandatory Phase 9 + Phase 2.5 Page-1 Headline Banner (separate Base vs Recommended tiers!)
     pdf.set_font("Helvetica", "B", 10)
-    pdf.cell(0, 7, _latin1(f"Status: HM {hm_status} | Fidelity: {fidelity_label}"), ln=True)
+    pdf.cell(0, 7, _latin1(f"Status: HM {hm_status} | Base: {base_fidelity} | Rec: {rec_fidelity}"), ln=True)
     pdf.set_font("Helvetica", "", 10)
     pdf.cell(0, 6, _latin1(f"Study: {study.get('name')} ({study.get('id')})  |  Run Status: {study.get('status')}"), ln=True)
     pdf.cell(0, 6, _latin1(f"Solver Tier: {solver_tier} ({results.get('solver_name', 'N/A')})  |  RelPerm: {results.get('relperm_source', 'N/A')}"), ln=True)
@@ -183,7 +184,7 @@ def generate_pdf_brief(study: dict[str, Any]) -> bytes:
     pdf.ln(3)
 
     pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, _latin1("1. Key Reservoir, History Match & Economic Outcomes"), ln=True)
+    pdf.cell(0, 8, _latin1("1. Key Reservoir, History Match & Economic Outcomes (Generic Fiscal Model)"), ln=True)
     pdf.set_font("Helvetica", "", 10)
     hm_gates = hm.get("gates") or {}
     rows = [
@@ -192,7 +193,7 @@ def generate_pdf_brief(study: dict[str, Any]) -> bytes:
         f"Risk-Adjusted Objective J (lambda={audit.get('risk_aversion_lambda', 0.5)}): ${audit.get('risk_adjusted_objective_mmusd', 'N/A')} MM  |  PI: {econ.get('profitability_index', 'N/A')}x  |  UTC: ${econ.get('utc_usd_boe', 'N/A')}/boe",
         f"Re-Simulated Uncertainty (N={unc.get('n_realizations', 500)}, {unc.get('n_reservoir_members', 1)} ens members): P90=${unc.get('npv_p90_mmusd', 'N/A')}MM | P50=${unc.get('npv_p50_mmusd', 'N/A')}MM | P10=${unc.get('npv_p10_mmusd', 'N/A')}MM",
         f"History Match ({hm_status}): Misfit={hm_gates.get('nrms_misfit', 'N/A')} sigma  |  Holdout NRMSE={hm_gates.get('holdout_nrmse', 'N/A')}  |  Spread={hm_gates.get('spread_ratio', 'N/A')}",
-        f"Independent Oil MB Err: {metrics.get('material_balance_error', 0):.5f}  |  Water MB Err: {metrics.get('water_balance_error', 0):.5f}  |  Final Water Cut: {metrics.get('final_water_cut', 0)*100:.1f}%",
+        f"Oil MB Err: {mb_str}  |  Water MB Err: {wmb_str}  |  Final Water Cut: {metrics.get('final_water_cut', 0)*100:.1f}%",
     ]
     for r in rows:
         pdf.cell(0, 6, _latin1(r), ln=True)

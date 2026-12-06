@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import gc
 import hashlib
 import hmac
@@ -23,6 +24,7 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from petroflow import __version__
+from petroflow.agents import diagnose_opm_run
 from petroflow.ai.agent_brain import (
     NVIDIA_RECOMMENDED_MODELS,
     get_llm_runtime_config,
@@ -433,10 +435,16 @@ def _infer_bundled_case_path(study: dict[str, Any]) -> str:
 def dispatch_opm_github_run(
     study_id: str,
     request: Request,
+    case_variant: str = "base",
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Dispatch full-physics OPM Flow on the Free GitHub Actions Ubuntu 24.04 runner."""
+    """Dispatch full-physics OPM Flow on the Free GitHub Actions Ubuntu 24.04 runner.
+
+    Supports case_variant='base' (original deck) or 'recommended' (injects typed SchedulePatch include).
+    """
     study = _require_study(study_id, user)
+    if case_variant not in ("base", "recommended"):
+        raise HTTPException(status_code=400, detail="case_variant must be 'base' or 'recommended'")
     if study.get("data_kind") not in ("eclipse_deck", "hybrid_deck_and_production"):
         raise HTTPException(
             status_code=400,
@@ -468,12 +476,19 @@ def dispatch_opm_github_run(
             detail="Set PUBLIC_API_BASE_URL (e.g. https://petroflow-ai-api.onrender.com) so GitHub Actions can download custom study decks.",
         )
 
+    overrides_b64 = ""
+    if case_variant == "recommended":
+        inc_txt = generate_schedule_patch(study)
+        overrides_b64 = base64.b64encode(inc_txt.encode("utf-8")).decode("ascii")
+
     try:
         disp = eng.dispatch(
             study_id=study_id,
             run_id=run_id,
+            case_variant=case_variant,
             case_path=case_path,
             deck_url=deck_url,
+            overrides_inc_b64=overrides_b64,
             callback_url=callback_url,
             callback_token=cb_token if callback_url else "",
         )
@@ -482,6 +497,7 @@ def dispatch_opm_github_run(
 
     opm_job = {
         "run_id": run_id,
+        "case_variant": case_variant,
         "status": "DISPATCHED",
         "repo": eng.repo,
         "actions_url": disp["actions_url"],
@@ -490,7 +506,7 @@ def dispatch_opm_github_run(
     results = dict(study.get("results") or {})
     results["opm_job"] = opm_job
     store.update_study(study_id, results=results)
-    store.log_audit(user["email"], "dispatch_opm_github", study_id, {"run_id": run_id, "repo": eng.repo})
+    store.log_audit(user["email"], "dispatch_opm_github", study_id, {"run_id": run_id, "variant": case_variant, "repo": eng.repo})
     return {"opm_job": opm_job}
 
 
@@ -574,80 +590,152 @@ async def receive_opm_callback(request: Request) -> dict[str, Any]:
 
     results = dict(study.get("results") or {})
     summary = dict(study.get("summary") or {})
-    opm_job = dict(results.get("opm_job") or {"run_id": run_id})
+    case_variant = str(payload.get("case_variant") or "base")
+    opm_job = dict(results.get("opm_job") or {"run_id": run_id, "case_variant": case_variant})
     opm_job["github_run_id"] = payload.get("github_run_id")
     if payload.get("github_run_url"):
         opm_job["actions_url"] = payload["github_run_url"]
     opm_job["completed_at"] = time.time()
-    opm_job["prt_diagnostics"] = payload.get("prt_diagnostics")
+    prt_diag = payload.get("prt_diagnostics") or {}
+    opm_job["prt_diagnostics"] = prt_diag
+    opm_job["run_status"] = payload.get("run_status") or ("succeeded" if payload.get("converged") else "failed_convergence")
+
+    # Run Doctor diagnosis on every OPM callback (Phase 6.3 / §16.5)
+    study_dir = settings.studies_dir / study_id
+    doctor = diagnose_opm_run(study_id, run_id, prt_diag, output_dir=study_dir)
+    results["doctor_report"] = doctor.model_dump()
 
     if not payload.get("converged") or not payload.get("timeseries"):
         opm_job["status"] = "FAILED"
-        opm_job["error"] = payload.get("error") or "OPM Flow did not converge cleanly"
+        opm_job["error"] = payload.get("error") or doctor.action
         results["opm_job"] = opm_job
         results["opm_flow"] = payload
         store.update_study(study_id, results=results)
-        return {"status": "recorded_failure", "study_id": study_id}
+        return {"status": "recorded_failure", "study_id": study_id, "doctor_class": doctor.failure_class}
 
     ts = payload["timeseries"]
     opm_metrics = payload.get("metrics") or {}
     assumptions_map = {a["key"]: float(a["value"]) for a in (study.get("assumptions") or [])}
+    n_new = (
+        len((results.get("optimization") or {}).get("recommended_wells") or [])
+        if case_variant == "recommended"
+        else 0
+    )
     opm_econ = compute_cashflow_metrics(
         ts["days"],
         ts["oil_rate_sm3d"],
         ts["water_rate_sm3d"],
         ts["gas_rate_sm3d"],
         ts["water_inj_rate_sm3d"],
-        n_new_wells=0,
+        n_new_wells=n_new,
         assumptions=assumptions_map,
     )
 
-    # Upgrade study simulation & optimization outputs to real OPM Flow Verified results
-    sim_block = dict(results.get("simulation") or {})
-    sim_block["solver_tier"] = "opm_flow_verified"
-    sim_block["solver_name"] = payload.get("solver_name", "OPM Flow (Full-Physics Black-Oil)")
-    sim_block["timeseries"] = ts
-    sim_metrics = dict(sim_block.get("metrics") or {})
-    sim_metrics.update({
-        "ooip_sm3": opm_metrics.get("ooip_sm3") or sim_metrics.get("ooip_sm3", 0.0),
-        "cum_oil_sm3": opm_metrics.get("cum_oil_sm3", 0.0),
-        "recovery_factor": opm_metrics.get("recovery_factor", 0.0),
-        "final_water_cut": opm_metrics.get("final_water_cut", 0.0),
-        "initial_pressure_bar": opm_metrics.get("initial_pressure_bar", sim_metrics.get("initial_pressure_bar", 0.0)),
-        "final_pressure_bar": opm_metrics.get("final_pressure_bar", sim_metrics.get("final_pressure_bar", 0.0)),
-        "material_balance_error": 0.0,
-        "water_balance_error": 0.0,
-    })
-    sim_block["metrics"] = sim_metrics
+    # NEVER fabricate 0.0 balances: preserve real parsed PRT balance error or None (Phase 0 #5)
+    parsed_mb = opm_metrics.get("material_balance_error")
+    parsed_wmb = opm_metrics.get("water_balance_error")
+
+    opm_record = {
+        **payload,
+        "case_variant": case_variant,
+        "economics": opm_econ,
+        "metrics": {
+            **opm_metrics,
+            "material_balance_error": parsed_mb,
+            "water_balance_error": parsed_wmb,
+        },
+    }
+
+    # Phase 0/2 Credibility Fix: NEVER overwrite optimized case with base OPM results!
+    if case_variant == "recommended":
+        results["opm_recommended_run"] = opm_record
+        opt_block = dict(results.get("optimization") or {})
+        opt_sim = dict(opt_block.get("optimal_sim") or {})
+        proxy_opt_rf = float((opt_sim.get("metrics") or {}).get("recovery_factor") or 0.0)
+        opt_sim["solver_tier"] = "opm_flow_verified"
+        opt_sim["solver_name"] = payload.get("solver_name", "OPM Flow (Full-Physics Black-Oil)")
+        opt_sim["timeseries"] = ts
+        opt_sim["well_timeseries"] = payload.get("well_timeseries") or {}
+        opt_m = dict(opt_sim.get("metrics") or {})
+        opt_m.update({
+            "ooip_sm3": opm_metrics.get("ooip_sm3") or opt_m.get("ooip_sm3", 0.0),
+            "cum_oil_sm3": opm_metrics.get("cum_oil_sm3", 0.0),
+            "recovery_factor": opm_metrics.get("recovery_factor", 0.0),
+            "final_water_cut": opm_metrics.get("final_water_cut", 0.0),
+            "initial_pressure_bar": opm_metrics.get("initial_pressure_bar", opt_m.get("initial_pressure_bar", 0.0)),
+            "final_pressure_bar": opm_metrics.get("final_pressure_bar", opt_m.get("final_pressure_bar", 0.0)),
+            "material_balance_error": parsed_mb,
+            "water_balance_error": parsed_wmb,
+        })
+        opt_sim["metrics"] = opt_m
+        opt_block["optimal_sim"] = opt_sim
+        opt_block["economics"] = opm_econ
+        opt_block["opm_verified"] = True
+        results["optimization"] = opt_block
+        results["tier_agreement_recommended"] = {
+            "proxy_rf": round(proxy_opt_rf, 4),
+            "opm_rf": round(float(opm_metrics.get("recovery_factor", 0.0)), 4),
+            "delta_rf_pct": round((float(opm_metrics.get("recovery_factor", 0.0)) - proxy_opt_rf) * 100.0, 2),
+        }
+        summary.update({
+            "npv_mmusd": opm_econ["npv_mmusd"],
+            "irr_pct": opm_econ["irr_pct"],
+            "breakeven_usd_bbl": opm_econ["breakeven_usd_bbl"],
+            "recovery_factor": opt_m["recovery_factor"],
+            "final_water_cut": opt_m["final_water_cut"],
+            "recommended_opm_verified": True,
+        })
+    else:
+        # Base case OPM run — updates Base simulation & opm_base_run ONLY, never overwrites optimized plan!
+        results["opm_base_run"] = opm_record
+        sim_block = dict(results.get("simulation") or {})
+        proxy_base_rf = float((sim_block.get("metrics") or {}).get("recovery_factor") or 0.0)
+        sim_block["solver_tier"] = "opm_flow_verified"
+        sim_block["solver_name"] = payload.get("solver_name", "OPM Flow (Full-Physics Black-Oil)")
+        sim_block["timeseries"] = ts
+        sim_block["well_timeseries"] = payload.get("well_timeseries") or {}
+        sim_metrics = dict(sim_block.get("metrics") or {})
+        sim_metrics.update({
+            "ooip_sm3": opm_metrics.get("ooip_sm3") or sim_metrics.get("ooip_sm3", 0.0),
+            "cum_oil_sm3": opm_metrics.get("cum_oil_sm3", 0.0),
+            "recovery_factor": opm_metrics.get("recovery_factor", 0.0),
+            "final_water_cut": opm_metrics.get("final_water_cut", 0.0),
+            "initial_pressure_bar": opm_metrics.get("initial_pressure_bar", sim_metrics.get("initial_pressure_bar", 0.0)),
+            "final_pressure_bar": opm_metrics.get("final_pressure_bar", sim_metrics.get("final_pressure_bar", 0.0)),
+            "material_balance_error": parsed_mb,
+            "water_balance_error": parsed_wmb,
+        })
+        sim_block["metrics"] = sim_metrics
+        results["simulation"] = sim_block
+        results["tier_agreement_base"] = {
+            "proxy_rf": round(proxy_base_rf, 4),
+            "opm_rf": round(float(opm_metrics.get("recovery_factor", 0.0)), 4),
+            "delta_rf_pct": round((float(opm_metrics.get("recovery_factor", 0.0)) - proxy_base_rf) * 100.0, 2),
+        }
+        if results.get("optimization"):
+            results["optimization"]["base_economics"] = opm_econ
+            results["optimization"]["opm_verified"] = bool((results.get("opm_recommended_run") or {}).get("converged"))
+        summary.update({
+            "ooip_sm3": sim_metrics["ooip_sm3"],
+            "base_npv_mmusd": opm_econ["npv_mmusd"],
+            "base_opm_verified": True,
+        })
+        if not results.get("optimization"):
+            summary.update({
+                "npv_mmusd": opm_econ["npv_mmusd"],
+                "recovery_factor": sim_metrics["recovery_factor"],
+                "final_water_cut": sim_metrics["final_water_cut"],
+                "irr_pct": opm_econ["irr_pct"],
+                "breakeven_usd_bbl": opm_econ["breakeven_usd_bbl"],
+            })
 
     results["solver_tier"] = "opm_flow_verified"
-    results["solver_name"] = sim_block["solver_name"]
-    results["simulation"] = sim_block
-    results["opm_flow"] = {**payload, "economics": opm_econ}
-    if results.get("optimization") and results["optimization"].get("optimal_sim"):
-        opt_sim = dict(results["optimization"]["optimal_sim"])
-        opt_sim["solver_tier"] = "opm_flow_verified"
-        opt_sim["solver_name"] = sim_block["solver_name"]
-        opt_sim["timeseries"] = ts
-        opt_sim["metrics"] = sim_metrics
-        results["optimization"]["optimal_sim"] = opt_sim
-        results["optimization"]["economics"] = opm_econ
-        results["optimization"]["base_economics"] = opm_econ
-
+    results["solver_name"] = payload.get("solver_name", "OPM Flow (Full-Physics Black-Oil)")
+    results["opm_flow"] = opm_record
     opm_job["status"] = "COMPLETED"
     opm_job["opm_version"] = payload.get("opm_version")
     results["opm_job"] = opm_job
-
-    summary.update({
-        "solver_tier": "opm_flow_verified",
-        "ooip_sm3": sim_metrics["ooip_sm3"],
-        "recovery_factor": sim_metrics["recovery_factor"],
-        "final_water_cut": sim_metrics["final_water_cut"],
-        "npv_mmusd": opm_econ["npv_mmusd"],
-        "base_npv_mmusd": opm_econ["npv_mmusd"],
-        "irr_pct": opm_econ["irr_pct"],
-        "breakeven_usd_bbl": opm_econ["breakeven_usd_bbl"],
-    })
+    summary["solver_tier"] = "opm_flow_verified"
 
     store.update_study(
         study_id,
@@ -656,8 +744,167 @@ async def receive_opm_callback(request: Request) -> dict[str, Any]:
         summary=summary,
         results=results,
     )
-    store.log_audit("github-actions-opm", "opm_callback_verified", study_id, {"run_id": run_id, "npv_mmusd": opm_econ["npv_mmusd"]})
-    return {"status": "verified", "study_id": study_id, "solver_tier": "opm_flow_verified", "npv_mmusd": opm_econ["npv_mmusd"]}
+    store.log_audit("github-actions-opm", "opm_callback_verified", study_id, {"run_id": run_id, "variant": case_variant, "npv_mmusd": opm_econ["npv_mmusd"]})
+    return {
+        "status": "verified",
+        "study_id": study_id,
+        "case_variant": case_variant,
+        "solver_tier": "opm_flow_verified",
+        "npv_mmusd": opm_econ["npv_mmusd"],
+        "doctor_class": doctor.failure_class,
+    }
+
+
+@app.get("/api/v1/studies/{study_id}/vectors")
+def get_study_summary_vectors(
+    study_id: str,
+    keys: str = "",
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Columnar Summary-Vector Browser API (Phase 7 P0 / §18.5 A): Field & Per-Well vectors across cases."""
+    study = _require_study(study_id, user)
+    res = study.get("results") or {}
+
+    cases: dict[str, dict[str, Any]] = {}
+    field_map = {
+        "FOPR": ("oil_rate_sm3d", "Sm3/d"),
+        "FWPR": ("water_rate_sm3d", "Sm3/d"),
+        "FGPR": ("gas_rate_sm3d", "Sm3/d"),
+        "FWIR": ("water_inj_rate_sm3d", "Sm3/d"),
+        "FOPT": ("cum_oil_sm3", "Sm3"),
+        "FWCT": ("water_cut", "frac"),
+        "FPR": ("avg_pressure_bar", "bar"),
+    }
+
+    def _add_case(cid: str, label: str, tier: str, ts: dict[str, Any] | None, well_ts: dict[str, Any] | None = None) -> None:
+        if not ts or not ts.get("days"):
+            return
+        vecs: dict[str, list[float]] = {}
+        units: dict[str, str] = {}
+        for k, (src_k, u) in field_map.items():
+            if src_k in ts:
+                vecs[k] = ts[src_k]
+                units[k] = u
+        if well_ts:
+            w_units = {"WOPR": "Sm3/d", "WWPR": "Sm3/d", "WGPR": "Sm3/d", "WWIR": "Sm3/d", "WWCT": "frac", "WGOR": "Sm3/Sm3", "WBHP": "bar"}
+            for wname, wmap in well_ts.items():
+                for vk, arr in (wmap or {}).items():
+                    full_k = f"{vk}:{wname}"
+                    vecs[full_k] = arr
+                    units[full_k] = w_units.get(vk, "")
+        cases[cid] = {"label": label, "tier": tier, "days": ts["days"], "vectors": vecs, "units": units}
+
+    base_sim = res.get("simulation") or {}
+    opt_sim = (res.get("optimization") or {}).get("optimal_sim") or {}
+    opm_base = res.get("opm_base_run") or {}
+    opm_rec = res.get("opm_recommended_run") or {}
+
+    _add_case("base", "Base Case", base_sim.get("solver_tier", "screening_simulator"), base_sim.get("timeseries"), base_sim.get("well_timeseries"))
+    if opt_sim and opt_sim is not base_sim:
+        _add_case("recommended", "Recommended FDP", opt_sim.get("solver_tier", "screening_simulator"), opt_sim.get("timeseries"), opt_sim.get("well_timeseries"))
+    if opm_base.get("timeseries"):
+        _add_case("opm_base", "OPM Flow (Base)", "opm_flow_verified", opm_base.get("timeseries"), opm_base.get("well_timeseries"))
+    if opm_rec.get("timeseries"):
+        _add_case("opm_recommended", "OPM Flow (Recommended)", "opm_flow_verified", opm_rec.get("timeseries"), opm_rec.get("well_timeseries"))
+
+    # Also expose uploaded observed production history as an overlayable case
+    prod_hist = res.get("production_history")
+    if prod_hist and prod_hist.get("days"):
+        p_days = prod_hist["days"]
+        d0 = p_days[0] if p_days else 0.0
+        obs_vecs: dict[str, list[float]] = {
+            "FOPR": prod_hist.get("oil_rate") or [],
+            "FWPR": prod_hist.get("water_rate") or [],
+            "FGPR": prod_hist.get("gas_rate") or [],
+            "FWCT": prod_hist.get("water_cut") or [],
+        }
+        obs_units = {"FOPR": "Sm3/d", "FWPR": "Sm3/d", "FGPR": "Sm3/d", "FWCT": "frac"}
+        for wname, ws in (res.get("production_well_series") or {}).items():
+            if ws.get("oil_rate"):
+                obs_vecs[f"WOPR:{wname}"] = ws["oil_rate"]
+                obs_units[f"WOPR:{wname}"] = "Sm3/d"
+        cases["history"] = {
+            "label": "Observed History",
+            "tier": "measured_history",
+            "days": [round(float(d) - float(d0), 2) for d in p_days],
+            "vectors": obs_vecs,
+            "units": obs_units,
+        }
+
+    all_keys = sorted({k for c in cases.values() for k in c["vectors"].keys()})
+    req_keys = [k.strip() for k in keys.split(",") if k.strip()] if keys else []
+    if req_keys:
+        for c in cases.values():
+            c["vectors"] = {k: v for k, v in c["vectors"].items() if k in req_keys}
+
+    return {"study_id": study_id, "available_keys": all_keys, "cases": cases}
+
+
+@app.post("/api/v1/studies/{study_id}/doctor")
+async def run_study_doctor(
+    study_id: str,
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Run deterministic Run Doctor diagnosis on the study's latest OPM .PRT diagnostics (§16.5)."""
+    study = _require_study(study_id, user)
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    res = dict(study.get("results") or {})
+    prt_diag = body.get("prt_diagnostics") or (res.get("opm_job") or {}).get("prt_diagnostics") or (res.get("opm_flow") or {}).get("prt_diagnostics")
+    if not prt_diag:
+        return {"doctor_report": None, "detail": "No OPM .PRT diagnostics available yet for this study."}
+    run_id = str((res.get("opm_job") or {}).get("run_id") or "manual_doctor")
+    rep = diagnose_opm_run(study_id, run_id, prt_diag, attempt=int(body.get("attempt", 0)), output_dir=settings.studies_dir / study_id)
+    res["doctor_report"] = rep.model_dump()
+    store.update_study(study_id, results=res)
+    return {"doctor_report": rep.model_dump()}
+
+
+@app.get("/api/v1/studies/{study_id}/plan")
+def get_study_agent_plan(
+    study_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Return versioned Plan DAG, immutable artifacts, Run Doctor report, and Verifier veto checks."""
+    study = _require_study(study_id, user)
+    res = study.get("results") or {}
+    return {
+        "study_id": study_id,
+        "plan_history": res.get("plan_history") or [],
+        "artifacts": res.get("artifacts") or [],
+        "supervisor": res.get("supervisor"),
+        "doctor_report": res.get("doctor_report"),
+        "verification": res.get("verification"),
+        "tier_agreement_base": res.get("tier_agreement_base"),
+        "tier_agreement_recommended": res.get("tier_agreement_recommended"),
+    }
+
+
+@app.post("/api/v1/studies/{study_id}/update-history")
+def trigger_continuous_update_loop(
+    study_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Phase 9.4 Continuous Update Loop: re-audits workspace for newly uploaded history and launches re-match."""
+    study = _require_study(study_id, user)
+    study_dir = settings.studies_dir / study_id
+    audit = audit_study_workspace(study_dir, existing_assumptions=study.get("assumptions") or None)
+    store.update_study(
+        study_id,
+        qc=audit["qc"],
+        assumptions=audit["assumptions"],
+        data_kind=audit["data_kind"],
+        status=audit["status"],
+    )
+    if not audit["qc"]["is_complete"]:
+        raise HTTPException(status_code=400, detail="Updated study workspace has blocking QC issues.")
+    run = launch_workflow(study_id, "full_fdp")
+    store.log_audit(user["email"], "continuous_update_rematch", study_id, {"run_id": run["id"]})
+    return {"status": "rematch_launched", "run": run, "qc": audit["qc"]}
 
 
 # ---------------------------------------------------------------------------
