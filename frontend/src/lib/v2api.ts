@@ -857,6 +857,42 @@ export const api = {
     }>(`/api/v1/studies/${studyId}/plan`),
   runDoctor: (studyId: string) =>
     req<{ doctor_report: any; detail?: string }>(`/api/v1/studies/${studyId}/doctor`, { method: 'POST' }),
+  downloadFullPdfReport: async (studyId: string, studyName?: string): Promise<void> => {
+    const path = `/api/v1/studies/${studyId}/exports/full_report`;
+    const direct = getDirectBackendUrl();
+    const urls = direct ? [`${direct}${path}`, `${API_BASE}${path}`] : [`${API_BASE}${path}`];
+    let lastErr: unknown = null;
+    for (const url of urls) {
+      try {
+        const res = await fetch(url, { credentials: 'include' });
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const j = await res.json();
+            if (j?.detail) detail = String(j.detail);
+          } catch {
+            // ignore
+          }
+          throw new Error(detail);
+        }
+        const blob = await res.blob();
+        const safe = (studyName || studyId).replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || studyId;
+        const objUrl = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = `${safe}_PetroFlow_Full_Report.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => window.URL.revokeObjectURL(objUrl), 4000);
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (!(err instanceof TypeError)) throw err;
+      }
+    }
+    throw new Error(lastErr instanceof Error ? lastErr.message : 'PDF report download failed');
+  },
 };
 
 // Unit display converters (backend canonical: sm3, sm3/d, bar, mmusd)

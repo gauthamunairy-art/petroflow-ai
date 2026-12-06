@@ -1667,11 +1667,13 @@ def export_deliverable(
             media_type="application/json",
             headers={"Content-Disposition": f'attachment; filename="{study_id}_manifest.json"'},
         )
-    if kind == "pdf_brief":
-        pdf_bytes = generate_pdf_brief(study)
+    if kind in ("pdf_brief", "full_report"):
+        agent_msgs = store.list_agent_messages(study_id)
+        pdf_bytes = generate_pdf_brief(study, agent_messages=agent_msgs)
+        safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in str(study.get("name") or study_id))[:48].strip("_") or study_id
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{study_id}_fdp_brief.pdf"'},
+            headers={"Content-Disposition": f'attachment; filename="{safe_name}_PetroFlow_Full_Report.pdf"'},
         )
     raise HTTPException(status_code=404, detail=f"Unknown export kind '{kind}'")

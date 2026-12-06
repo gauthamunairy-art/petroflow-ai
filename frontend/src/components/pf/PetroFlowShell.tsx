@@ -21,6 +21,7 @@ import {
   Menu,
   X,
   Sparkles,
+  FileDown,
 } from 'lucide-react';
 import { ScreenSlug, usePFStore } from '@/lib/pfStore';
 import { api } from '@/lib/v2api';
@@ -90,6 +91,20 @@ export function PetroFlowShell({
   const [opmBusy, setOpmBusy] = useState(false);
   const [opmErr, setOpmErr] = useState<string | null>(null);
   const [opmConfirmOpen, setOpmConfirmOpen] = useState(false);
+  const [pdfExporting, setPdfExporting] = useState(false);
+
+  const handleExportFullPdf = async () => {
+    if (!activeStudyId || !activeStudy?.results || pdfExporting) return;
+    setPdfExporting(true);
+    setOpmErr(null);
+    try {
+      await api.downloadFullPdfReport(activeStudyId, activeStudy.name);
+    } catch (e) {
+      setOpmErr(`PDF Export failed: ${e instanceof Error ? e.message : 'Unknown error'}`);
+    } finally {
+      setPdfExporting(false);
+    }
+  };
   const [opmJobState, setOpmJobState] = useState<{
     status: string;
     actions_url?: string;
@@ -309,6 +324,20 @@ export function PetroFlowShell({
             >
               <Sparkles className={`h-3.5 w-3.5 ${sending ? 'pf-breathe' : ''}`} aria-hidden="true" />
               <span>Agent</span>
+            </button>
+          )}
+
+          {activeStudy?.results && (
+            <button
+              type="button"
+              disabled={pdfExporting}
+              onClick={handleExportFullPdf}
+              aria-label="Export Full Engineering PDF Report"
+              className="inline-flex items-center gap-1.5 rounded-full border border-gold/60 bg-raised px-2 sm:px-2.5 py-1.5 text-[11px] font-medium text-gold hover:bg-gold hover:text-on-flow transition-colors disabled:opacity-50"
+              title="Export complete corporate PDF report with 3D reservoir models, graphs, history match, OPM verification & Agent decisions"
+            >
+              <FileDown className={`h-3.5 w-3.5 ${pdfExporting ? 'pf-breathe' : ''}`} aria-hidden="true" />
+              <span className="hidden md:inline">{pdfExporting ? 'Building PDF...' : 'Export PDF'}</span>
             </button>
           )}
 

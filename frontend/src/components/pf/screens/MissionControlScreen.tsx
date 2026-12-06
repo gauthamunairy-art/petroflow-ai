@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import type { EChartsOption } from 'echarts';
-import { ArrowUpRight, Plus, Play, Database, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Plus, Play, Database, Trash2, FileDown } from 'lucide-react';
 import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
 import { EChartBox, useChartPalette } from '@/components/pf/EChartBox';
 import { Reservoir3DCanvas } from '@/components/pf/Reservoir3DCanvas';
@@ -11,7 +11,7 @@ import { AIExplainer } from '@/components/pf/AIExplainer';
 import { MathFrac, MathSum, MathSym, MetricFormulaPopover, MetricVariableRow } from '@/components/pf/MetricFormulaPopover';
 import { generateForecastSeries } from '@/lib/kestrelDemo';
 import { usePFStore } from '@/lib/pfStore';
-import { fmtCurrencyMM, fmtExactCurrencyMM, fmtExactVolume, fmtRate, fmtVolumeMM } from '@/lib/v2api';
+import { api, fmtCurrencyMM, fmtExactCurrencyMM, fmtExactVolume, fmtRate, fmtVolumeMM } from '@/lib/v2api';
 
 function MiniSparkline({ points, color }: { points: number[]; color: string }) {
   const safe = points.length >= 2 ? points : [1, 2];
@@ -34,6 +34,7 @@ function MiniSparkline({ points, color }: { points: number[]; color: string }) {
 }
 
 export function MissionControlScreen() {
+  const [pdfBusy, setPdfBusy] = useState(false);
   const pal = useChartPalette();
   const unitMode = usePFStore((s) => s.unitMode);
   const liveStudies = usePFStore((s) => s.liveStudies);
@@ -415,6 +416,25 @@ export function MissionControlScreen() {
               <Plus className="h-3.5 w-3.5" />
               <span>Add Study / Upload Data</span>
             </button>
+            {activeStudy?.results && (
+              <button
+                type="button"
+                disabled={pdfBusy}
+                onClick={async () => {
+                  setPdfBusy(true);
+                  try {
+                    await api.downloadFullPdfReport(activeStudy.id, activeStudy.name);
+                  } finally {
+                    setPdfBusy(false);
+                  }
+                }}
+                className="pf-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs border-gold/50 text-gold hover:bg-gold hover:text-on-flow disabled:opacity-50"
+                title="Download complete executive & technical PDF report (3D models, charts, history match, OPM & Agent decisions)"
+              >
+                <FileDown className={`h-3.5 w-3.5 ${pdfBusy ? 'pf-breathe' : ''}`} />
+                <span>{pdfBusy ? 'Generating Report...' : 'Export Full Report (PDF)'}</span>
+              </button>
+            )}
             {activeStudy && activeStudy.qc?.is_complete && (
               <button
                 type="button"

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { Download, FileText } from 'lucide-react';
 import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
@@ -11,6 +11,7 @@ import { usePFStore } from '@/lib/pfStore';
 import { api, fmtCurrencyMM } from '@/lib/v2api';
 
 export function DevelopScreen() {
+  const [pdfBusy, setPdfBusy] = useState(false);
   const pal = useChartPalette();
   const activeStudy = usePFStore((s) => s.activeStudy);
   const activeStudyId = usePFStore((s) => s.activeStudyId);
@@ -155,10 +156,22 @@ export function DevelopScreen() {
               </button>
               {activeStudy?.results && (
                 <>
-                  <a href={api.exportUrl(activeStudyId, 'pdf_brief')} className="pf-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs">
-                    <FileText className="h-3.5 w-3.5" />
-                    <span>PDF Brief</span>
-                  </a>
+                  <button
+                    type="button"
+                    disabled={pdfBusy}
+                    onClick={async () => {
+                      setPdfBusy(true);
+                      try {
+                        await api.downloadFullPdfReport(activeStudyId, activeStudy.name);
+                      } finally {
+                        setPdfBusy(false);
+                      }
+                    }}
+                    className="pf-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border-gold/50 text-gold hover:bg-gold hover:text-on-flow disabled:opacity-50"
+                  >
+                    <FileText className={`h-3.5 w-3.5 ${pdfBusy ? 'pf-breathe' : ''}`} />
+                    <span>{pdfBusy ? 'Generating PDF...' : 'Export Full PDF Report'}</span>
+                  </button>
                   <a href={api.exportUrl(activeStudyId, 'schedule_patch')} className="pf-btn-primary inline-flex items-center gap-1 px-3.5 py-1.5 text-xs">
                     <Download className="h-3.5 w-3.5" />
                     <span>Export .INC Patch</span>
