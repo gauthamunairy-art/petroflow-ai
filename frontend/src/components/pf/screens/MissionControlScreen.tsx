@@ -8,7 +8,7 @@ import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
 import { EChartBox, useChartPalette } from '@/components/pf/EChartBox';
 import { Reservoir3DCanvas } from '@/components/pf/Reservoir3DCanvas';
 import { AIExplainer } from '@/components/pf/AIExplainer';
-import { MetricFormulaPopover, MetricInputRow } from '@/components/pf/MetricFormulaPopover';
+import { MathFrac, MathSum, MathSym, MetricFormulaPopover, MetricVariableRow } from '@/components/pf/MetricFormulaPopover';
 import { generateForecastSeries } from '@/lib/kestrelDemo';
 import { usePFStore } from '@/lib/pfStore';
 import { fmtCurrencyMM, fmtExactCurrencyMM, fmtExactVolume, fmtRate, fmtVolumeMM } from '@/lib/v2api';
@@ -78,6 +78,25 @@ export function MissionControlScreen() {
   const optEcon = activeStudy?.results?.optimization?.economics;
   const gm = activeGrid?.grid_meta;
 
+  // Derived live values for symbol-by-symbol formula transparency
+  const lenFactor = unitMode === 'FIELD' ? 3.28084 : 1;
+  const lenUnit = unitMode === 'FIELD' ? 'ft' : 'm';
+  const dxDisp = gm ? (gm.dx_m * lenFactor).toFixed(1) : '—';
+  const dyDisp = gm ? (gm.dy_m * lenFactor).toFixed(1) : '—';
+  const dzDisp = gm ? (gm.dz_m * lenFactor).toFixed(1) : '—';
+  const ntgVal = gm?.ntg_mean ?? 1.0;
+  const actVal = gm?.actnum_frac ?? 1.0;
+  const poroRaw = gm?.poro_raw_mean ?? (assumpMap.porosity ?? 0.2);
+  const swiVal = assumpMap.swi ?? 0.22;
+  const boiVal = assumpMap.bo_init ?? 1.25;
+  const sorVal = assumpMap.sor ?? 0.22;
+  const pvM3 = gm?.pore_vol_m3 ?? (summary?.ooip_sm3 ? (summary.ooip_sm3 * boiVal) / Math.max(0.05, 1 - swiVal) : 0);
+  const cumOilSm3 = optSim?.metrics?.cum_oil_sm3 ?? (summary?.ooip_sm3 && summary?.recovery_factor ? summary.ooip_sm3 * summary.recovery_factor : 0);
+  const lastOilRate = ts?.oil_rate_sm3d?.length ? ts.oil_rate_sm3d[ts.oil_rate_sm3d.length - 1] : 0;
+  const lastWatRate = ts?.water_rate_sm3d?.length ? ts.water_rate_sm3d[ts.water_rate_sm3d.length - 1] : 0;
+  const lastOilDisp = fmtRate(lastOilRate, unitMode);
+  const lastWatDisp = fmtRate(lastWatRate, unitMode);
+
   const oilSpark: number[] = useMemo(() => {
     const arr: number[] = ts?.oil_rate_sm3d || [];
     if (arr.length < 4) return [4, 5, 6, 7, 6, 8];
@@ -93,10 +112,11 @@ export function MissionControlScreen() {
     spark: number[];
     formula: {
       meaning: string;
-      formula: string;
+      formulaNode: React.ReactNode;
+      pluggedIn?: string;
       exactValue?: string;
       unitNote?: string;
-      inputs: MetricInputRow[];
+      variables: MetricVariableRow[];
       source: string;
     };
   }[] = [
@@ -108,14 +128,24 @@ export function MissionControlScreen() {
       spark: [1, 2, 3, Math.max(3, completedCount), Math.max(4, liveStudies.length)],
       formula: {
         meaning: 'Total reservoir studies currently loaded in your PetroFlow SQLite workspace alongside ready-to-load public benchmarks.',
-        formula: 'Count(Active Studies in SQLite) · Status == COMPLETED',
-        exactValue: `${liveStudies.length} studies (${completedCount} simulated, ${publicDatasets.length} public datasets)`,
-        inputs: [
-          { label: 'Active study', value: activeStudy?.name || 'None' },
-          { label: 'Solver tier', value: activeStudy?.solver_tier || 'screening_simulator' },
-          { label: 'Unit system', value: unitMode === 'FIELD' ? 'FIELD (stb, psia, ft)' : 'METRIC (Sm³, bar, m)' },
+        formulaNode: (
+          <span className="inline-flex items-center gap-1.5">
+            <MathSym base="N" sub="studies" />
+            <span>=</span>
+            <MathSum lower="s = 1" upper="M" />
+            <MathSym base="I" sub="active" />
+            <span>(s)</span>
+          </span>
+        ),
+        pluggedIn: `${liveStudies.length} loaded studies (${completedCount} completed simulations · ${publicDatasets.length} public datasets available)`,
+        exactValue: `${liveStudies.length} studies (${completedCount} simulated)`,
+        variables: [
+          { symbol: <MathSym base="N" sub="studies" />, name: 'Total studies in SQLite store', value: `${liveStudies.length}` },
+          { symbol: <MathSym base="N" sub="sim" />, name: 'Studies with completed 3D run', value: `${completedCount}` },
+          { symbol: <MathSym base="N" sub="pub" />, name: 'Bundled public real-field datasets', value: `${publicDatasets.length}` },
+          { symbol: <MathSym base="U" upright />, name: 'Active display unit system', value: unitMode === 'FIELD' ? 'FIELD (stb, psia, ft)' : 'METRIC (Sm³, bar, m)' },
         ],
-        source: 'PetroFlow Workspace SQLite Store & Bundled Public Benchmarks (Volve, SPE1, SPE9, Norne, Egg, Draugen).',
+        source: 'PetroFlow Workspace SQLite Store & Bundled Public Benchmarks (Volve, SPE1, SPE9, Norne, Egg Model, Draugen).',
       },
     },
     {
@@ -125,20 +155,62 @@ export function MissionControlScreen() {
       sub: `${(summary?.active_cells ?? gm?.active_cells ?? 0).toLocaleString()} cells · ${summary?.well_count ?? activeGrid?.wells.length ?? 0} wells`,
       spark: [20, 28, 35, 42, 48, 52],
       formula: {
-        meaning: 'Original Oil In Place (OOIP / STOIIP) — total volume of stock-tank oil trapped in the reservoir pore space before production starts.',
-        formula: 'OOIP = Σ (dx · dy · dz · ACTNUM · NTG · φ · (1 − Swi)) / Boi',
+        meaning: 'Original Oil In Place (OOIP / STOIIP) — total stock-tank oil volume trapped in active net reservoir pores prior to production.',
+        formulaNode: (
+          <span className="inline-flex items-center gap-1">
+            <MathSym base="OOIP" upright />
+            <span className="mx-1">=</span>
+            <MathFrac
+              num={
+                <span className="inline-flex items-center gap-0.5">
+                  <MathSum lower="i = 1" upper="N" />
+                  <span>(</span>
+                  <MathSym base="Δx" sub="i" />
+                  <span>·</span>
+                  <MathSym base="Δy" sub="i" />
+                  <span>·</span>
+                  <MathSym base="Δz" sub="i" />
+                  <span>·</span>
+                  <MathSym base="ACTNUM" sub="i" upright />
+                  <span>·</span>
+                  <MathSym base="NTG" sub="i" upright />
+                  <span>·</span>
+                  <MathSym base="φ" sub="i" />
+                  <span>·(1 − </span>
+                  <MathSym base="S" sub="wi" />
+                  <span>))</span>
+                </span>
+              }
+              den={<MathSym base="B" sub="oi" />}
+            />
+          </span>
+        ),
+        pluggedIn:
+          pvM3 > 0
+            ? `Pore Vol (${fmtVolumeMM(pvM3, unitMode).replace('stb', 'rb').replace('Sm³', 'rm³')}) × (1 − ${swiVal.toFixed(2)}) ÷ ${boiVal.toFixed(2)} = ${ooipLabel}`
+            : undefined,
         exactValue: ooipExact,
         unitNote:
           unitMode === 'FIELD'
             ? 'Units: stb = stock-tank barrels · Mstb = Thousand · MMstb = Million · Bstb = Billion (1 Sm³ = 6.28981 stb).'
             : 'Units: Sm³ = standard cubic meters · kSm³ = Thousand · MMSm³ = Million · BSm³ = Billion.',
-        inputs: [
-          { label: 'Simulation grid', value: gm ? `${gm.nx}×${gm.ny}×${gm.nz} (${gm.active_cells.toLocaleString()} cells)` : 'Pending' },
-          { label: 'Porosity (φ)', value: `${((assumpMap.porosity ?? 0.2) * 100).toFixed(1)}%` },
-          { label: 'Initial water sat (Swi)', value: `${((assumpMap.swi ?? 0.22) * 100).toFixed(1)}%` },
-          { label: 'Formation vol factor (Boi)', value: `${(assumpMap.bo_init ?? 1.25).toFixed(2)} rb/stb` },
+        variables: [
+          {
+            symbol: <MathSym base="N" />,
+            name: 'Simulation grid blocks',
+            value: gm
+              ? `${gm.active_cells.toLocaleString()} (${gm.nx}×${gm.ny}×${gm.nz}${gm.orig_dims && gm.orig_dims[0] !== gm.nx ? ` from ${gm.orig_dims.join('×')}` : ''})`
+              : '—',
+          },
+          { symbol: <MathSym base="Δx, Δy, Δz" />, name: 'Upscaled block size', value: gm ? `${dxDisp} × ${dyDisp} × ${dzDisp} ${lenUnit}` : '—' },
+          { symbol: <MathSym base="ACTNUM" upright />, name: 'Active rock cell fraction', value: `${actVal.toFixed(3)} (${(actVal * 100).toFixed(1)}%)` },
+          { symbol: <MathSym base="NTG" upright />, name: 'Mean Net-to-Gross ratio', value: `${ntgVal.toFixed(3)} (${(ntgVal * 100).toFixed(1)}%)` },
+          { symbol: <MathSym base="φ" />, name: 'Mean rock porosity', value: `${poroRaw.toFixed(3)} (${(poroRaw * 100).toFixed(1)}%)` },
+          { symbol: <MathSym base="S" sub="wi" />, name: 'Initial water saturation', value: `${swiVal.toFixed(3)} (oil sat = ${(1 - swiVal).toFixed(3)})` },
+          { symbol: <MathSym base="B" sub="oi" />, name: 'Oil formation volume factor', value: `${boiVal.toFixed(2)} ${unitMode === 'FIELD' ? 'rb/stb' : 'rm³/Sm³'}` },
+          ...(gm?.owc_m ? [{ symbol: <MathSym base="OWC" upright />, name: 'Oil-Water Contact depth', value: `${(gm.owc_m * lenFactor).toFixed(0)} ${lenUnit}${gm.goc_m ? ` (GOC ${(gm.goc_m * lenFactor).toFixed(0)} ${lenUnit})` : ''}` }] : []),
         ],
-        source: 'Volumetric Material Balance on 3D Corner-Point / Cartesian Grid (honoring COORD/ZCORN, ACTNUM, NTG & EQUIL OWC/GOC contacts).',
+        source: 'Volumetric Material Balance on 3D Corner-Point / Cartesian Grid (honoring COORD/ZCORN, ACTNUM, NTG & EQUIL contacts).',
       },
     },
     {
@@ -149,14 +221,43 @@ export function MissionControlScreen() {
       spark: oilSpark,
       formula: {
         meaning: 'Fraction of Original Oil In Place (OOIP) recovered over the simulated field life. Final WC is the water cut (% water in total produced liquid) at end of forecast.',
-        formula: 'RF = (Cumulative Oil Produced / OOIP) × 100%  |  WC = Qw / (Qo + Qw)',
+        formulaNode: (
+          <span className="inline-flex flex-wrap items-center justify-center gap-3">
+            <span className="inline-flex items-center">
+              <MathSym base="RF" upright />
+              <span className="mx-1">=</span>
+              <MathFrac num={<MathSym base="N" sub="p" />} den={<MathSym base="OOIP" upright />} />
+              <span className="ml-1">× 100%</span>
+            </span>
+            <span className="text-slate text-xs">|</span>
+            <span className="inline-flex items-center">
+              <MathSym base="WC" upright />
+              <span className="mx-1">=</span>
+              <MathFrac
+                num={<MathSym base="q" sub="w" />}
+                den={
+                  <span>
+                    <MathSym base="q" sub="o" /> + <MathSym base="q" sub="w" />
+                  </span>
+                }
+              />
+              <span className="ml-1">× 100%</span>
+            </span>
+          </span>
+        ),
+        pluggedIn:
+          summary?.ooip_sm3 && cumOilSm3
+            ? `(${fmtVolumeMM(cumOilSm3, unitMode)} ÷ ${ooipLabel}) × 100% = ${rfPct}`
+            : undefined,
         exactValue: summary?.recovery_factor != null ? `${(summary.recovery_factor * 100).toFixed(2)}% (Final WC: ${((summary.final_water_cut ?? 0) * 100).toFixed(1)}%)` : undefined,
-        unitNote: 'Units: % (percentage of OOIP recovered). Typical waterflood recovery ranges from 20% to 45% depending on permeability & mobility ratio.',
-        inputs: [
-          { label: 'Cum. Oil Produced', value: optSim?.metrics?.cum_oil_sm3 ? fmtVolumeMM(optSim.metrics.cum_oil_sm3, unitMode) : '—' },
-          { label: 'Residual oil sat (Sor)', value: `${((assumpMap.sor ?? 0.22) * 100).toFixed(1)}%` },
-          { label: 'Oil / Water viscosity', value: `${(assumpMap.oil_visc_cp ?? 1.2).toFixed(2)} / ${(assumpMap.water_visc_cp ?? 0.45).toFixed(2)} cP` },
-          { label: 'Active wells', value: `${summary?.well_count ?? activeGrid?.wells.length ?? 0} wells` },
+        unitNote: 'Units: % of OOIP recovered. Typical waterflood recovery ranges from 20% to 55% depending on permeability heterogeneity & mobility ratio.',
+        variables: [
+          { symbol: <MathSym base="N" sub="p" />, name: 'Cumulative oil produced', value: cumOilSm3 ? fmtVolumeMM(cumOilSm3, unitMode) : '—' },
+          { symbol: <MathSym base="OOIP" upright />, name: 'Original oil in place', value: ooipLabel },
+          { symbol: <MathSym base="q" sub="o" />, name: 'End-of-run oil rate', value: `${lastOilDisp.val.toLocaleString()} ${lastOilDisp.unit}` },
+          { symbol: <MathSym base="q" sub="w" />, name: 'End-of-run water rate', value: `${lastWatDisp.val.toLocaleString()} ${lastWatDisp.unit}` },
+          { symbol: <MathSym base="S" sub="or" />, name: 'Residual oil saturation', value: `${sorVal.toFixed(3)} (${(sorVal * 100).toFixed(1)}%)` },
+          { symbol: <MathSym base="μ" sub="o" />, name: 'Oil / Water viscosity', value: `${(assumpMap.oil_visc_cp ?? 1.2).toFixed(2)} cP / ${(assumpMap.water_visc_cp ?? 0.45).toFixed(2)} cP` },
         ],
         source: '3D Two-Phase Darcy Finite-Volume Simulator (TPFA + CFL-adaptive IMPES + Peaceman Well Index).',
       },
@@ -168,15 +269,40 @@ export function MissionControlScreen() {
       sub: speSub,
       spark: [summary?.p90_npv_mmusd ?? 100, summary?.p50_npv_mmusd ?? 180, summary?.npv_mmusd ?? 200, summary?.p10_npv_mmusd ?? 260],
       formula: {
-        meaning: 'After-tax Net Present Value (discounted cashflow) with SPE-PRMS P90 (conservative low) and P10 (upside high) uncertainty bounds and Economic Limit shut-in.',
-        formula: 'NPV = −CAPEX + Σ [ ((Oil·Po + Gas·Pg)·(1−Royalty) − OPEX)·(1−Tax) / (1 + r)^t ]',
+        meaning: 'After-tax Net Present Value (discounted annual net cashflow) with SPE-PRMS P90/P10 uncertainty bounds and §2.1.3 Economic Limit shut-in.',
+        formulaNode: (
+          <span className="inline-flex items-center gap-0.5">
+            <MathSym base="NPV" upright />
+            <span className="mx-1">= −</span>
+            <MathSym base="CAPEX" sub="0" upright />
+            <span className="mx-1">+</span>
+            <MathSum lower="t = 1" upper="T" />
+            <MathFrac
+              num={
+                <span>
+                  [(<MathSym base="Q" sub="o,t" /><MathSym base="P" sub="o" /> + <MathSym base="Q" sub="g,t" /><MathSym base="P" sub="g" />)(1 − <MathSym base="R" />) − <MathSym base="OPEX" sub="t" upright />](1 − <MathSym base="τ" />)
+                </span>
+              }
+              den={
+                <span>
+                  (1 + <MathSym base="r" />)<sup>t</sup>
+                </span>
+              }
+            />
+          </span>
+        ),
+        pluggedIn: `Discounted @ ${((assumpMap.discount_rate ?? 0.1) * 100).toFixed(0)}%/yr · Oil $${(assumpMap.oil_price_usd_bbl ?? 75).toFixed(0)}/bbl · Royalty ${((assumpMap.royalty_rate ?? 0.125) * 100).toFixed(1)}% · Tax ${((assumpMap.tax_rate ?? 0.3) * 100).toFixed(0)}% → ${npvVal}`,
         exactValue: npvExact,
         unitNote: 'Units: USD · $K = Thousands · $M = Millions · $B = Billions. P90 = 90% confidence floor; P50 = median; P10 = upside.',
-        inputs: [
-          { label: 'Oil / Gas price', value: `$${(assumpMap.oil_price_usd_bbl ?? 75).toFixed(0)}/bbl · $${(assumpMap.gas_price_usd_mscf ?? 4.5).toFixed(1)}/Mscf` },
-          { label: 'Discount / Royalty / Tax', value: `${((assumpMap.discount_rate ?? 0.1) * 100).toFixed(0)}% / ${((assumpMap.royalty_rate ?? 0.125) * 100).toFixed(1)}% / ${((assumpMap.tax_rate ?? 0.3) * 100).toFixed(0)}%` },
-          { label: 'SPE-PRMS P90 / P10', value: speSub },
-          { label: 'Economic limit', value: optEcon?.economic_limit_yr ? `Year ${optEcon.economic_limit_yr} (ELT shut-in)` : 'Full forecast horizon' },
+        variables: [
+          { symbol: <MathSym base="CAPEX" sub="0" upright />, name: 'Upfront drilling / facilities CAPEX', value: optEcon?.capex_mmusd != null ? fmtCurrencyMM(optEcon.capex_mmusd) : fmtCurrencyMM(assumpMap.well_capex_mmusd ?? 12) },
+          { symbol: <MathSym base="P" sub="o" />, name: 'Brent / Crude oil price', value: `$${(assumpMap.oil_price_usd_bbl ?? 75).toFixed(2)}/bbl` },
+          { symbol: <MathSym base="P" sub="g" />, name: 'Sales gas price', value: `$${(assumpMap.gas_price_usd_mscf ?? 4.5).toFixed(2)}/Mscf` },
+          { symbol: <MathSym base="R" />, name: 'Royalty rate', value: `${(assumpMap.royalty_rate ?? 0.125).toFixed(3)} (${((assumpMap.royalty_rate ?? 0.125) * 100).toFixed(1)}%)` },
+          { symbol: <MathSym base="τ" />, name: 'Corporate income tax rate', value: `${(assumpMap.tax_rate ?? 0.3).toFixed(2)} (${((assumpMap.tax_rate ?? 0.3) * 100).toFixed(0)}%)` },
+          { symbol: <MathSym base="r" />, name: 'Annual discount rate (WACC)', value: `${(assumpMap.discount_rate ?? 0.1).toFixed(2)} (${((assumpMap.discount_rate ?? 0.1) * 100).toFixed(0)}%/yr)` },
+          { symbol: <MathSym base="OPEX" upright />, name: 'Fixed + variable lifting cost', value: `$${(assumpMap.fixed_opex_mmusd_yr ?? 8).toFixed(1)}M/yr + $${(assumpMap.var_oil_opex_usd_bbl ?? 7.5).toFixed(1)}/bbl oil` },
+          { symbol: <MathSym base="T" />, name: 'Economic producing horizon', value: optEcon?.economic_limit_yr ? `${optEcon.economic_limit_yr} yr (ELT shut-in)` : `${optEcon?.annual?.length ?? 8} yr` },
         ],
         source: 'SPE-PRMS 2018 Discounted Cashflow & Economic Limit Test (§2.1.3) + 500-Run Monte Carlo Uncertainty.',
       },
@@ -311,10 +437,11 @@ export function MissionControlScreen() {
                 <MetricFormulaPopover
                   title={kpi.label}
                   meaning={kpi.formula.meaning}
-                  formula={kpi.formula.formula}
+                  formulaNode={kpi.formula.formulaNode}
+                  pluggedIn={kpi.formula.pluggedIn}
                   exactValue={kpi.formula.exactValue}
                   unitNote={kpi.formula.unitNote}
-                  inputs={kpi.formula.inputs}
+                  variables={kpi.formula.variables}
                   source={kpi.formula.source}
                   screen="mission"
                 />

@@ -6,7 +6,7 @@ import { Download, FileText } from 'lucide-react';
 import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
 import { EChartBox, useChartPalette } from '@/components/pf/EChartBox';
 import { AIExplainer } from '@/components/pf/AIExplainer';
-import { MetricFormulaPopover } from '@/components/pf/MetricFormulaPopover';
+import { MathFrac, MathSum, MathSym, MetricFormulaPopover } from '@/components/pf/MetricFormulaPopover';
 import { usePFStore } from '@/lib/pfStore';
 import { api, fmtCurrencyMM } from '@/lib/v2api';
 
@@ -106,8 +106,31 @@ export function DevelopScreen() {
               <MetricFormulaPopover
                 title="FDP Strategy Economics & Carbon Intensity"
                 meaning="Compares each Field Development Plan option using SPE-PRMS after-tax discounted cashflow (P90/P50/P10), cumulative recovery factor, drilling/facilities CAPEX, and lifecycle CO₂ intensity."
-                formula="NPV = −CAPEX + Σ [ ((Oil·Po + Gas·Pg)·(1−Royalty) − OPEX)·(1−Tax) / (1 + r)^t ]  |  CI = kg CO₂e / boe"
+                formulaNode={
+                  <span className="inline-flex flex-wrap items-center justify-center gap-3">
+                    <span className="inline-flex items-center">
+                      <MathSym base="NPV" upright />
+                      <span className="mx-1">= −</span>
+                      <MathSym base="CAPEX" sub="0" upright />
+                      <span className="mx-1">+</span>
+                      <MathSum lower="t = 1" upper="T" />
+                      <MathFrac num={<MathSym base="NCF" sub="t" upright />} den={<span>(1 + <MathSym base="r" />)<sup>t</sup></span>} />
+                    </span>
+                    <span className="text-slate text-xs">|</span>
+                    <span className="inline-flex items-center">
+                      <MathSym base="CI" upright />
+                      <span className="mx-1">=</span>
+                      <MathFrac num={<span>kg CO<sub>2</sub>e</span>} den={<span>boe</span>} />
+                    </span>
+                  </span>
+                }
                 unitNote="Units: $K = Thousands · $M = Millions · $B = Billions USD · % = Oil Recovery Factor · kg CO₂/boe = Carbon intensity per barrel of oil equivalent."
+                variables={[
+                  { symbol: <MathSym base="NCF" sub="t" upright />, name: 'Annual after-tax net cashflow', value: '(Net Rev − OPEX) × (1 − Tax)' },
+                  { symbol: <MathSym base="r" />, name: 'Discount rate (WACC)', value: '10% / yr (editable in Tune)' },
+                  { symbol: <MathSym base="CAPEX" sub="0" upright />, name: 'Scenario drilling & facility cost', value: scenarios.map((s) => `${s.name.split(' ')[0]}: ${fmtCurrencyMM(s.capex_mmusd)}`).slice(0, 2).join(' · ') },
+                  { symbol: <MathSym base="CI" upright />, name: 'Scope 1+2 carbon intensity', value: `${scenarios[0]?.carbon_intensity_kgco2_boe ?? 14.2} kg CO₂/boe` },
+                ]}
                 source="SPE-PRMS 2018 Discounted Cashflow + PetroFlow 3D TPFA-IMPES Scenario Optimizer."
                 screen="develop"
               />

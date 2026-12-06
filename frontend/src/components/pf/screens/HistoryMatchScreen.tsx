@@ -5,7 +5,7 @@ import type { EChartsOption } from 'echarts';
 import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
 import { EChartBox, useChartPalette } from '@/components/pf/EChartBox';
 import { AIExplainer } from '@/components/pf/AIExplainer';
-import { MetricFormulaPopover } from '@/components/pf/MetricFormulaPopover';
+import { MathSym, MetricFormulaPopover } from '@/components/pf/MetricFormulaPopover';
 import { generateHistoryMatchData } from '@/lib/kestrelDemo';
 import { usePFStore } from '@/lib/pfStore';
 import { fmtCurrencyMM, fmtExactCurrencyMM } from '@/lib/v2api';
@@ -99,9 +99,33 @@ export function HistoryMatchScreen() {
             <MetricFormulaPopover
               title="SPE-PRMS P90 / P50 / P10 Uncertainty"
               meaning="Probabilistic after-tax NPV range across 500 Monte Carlo realizations varying permeability, porosity, oil price, and CAPEX."
-              formula="P90 = 10th Percentile (90% chance to exceed)  ≤  P50 = Median  ≤  P10 = 90th Percentile"
+              formulaNode={
+                <span className="inline-flex items-center gap-2">
+                  <MathSym base="P" sub="90" upright />
+                  <span>(</span>
+                  <MathSym base="Q" sub="0.10" />
+                  <span>)</span>
+                  <span className="mx-1">≤</span>
+                  <MathSym base="P" sub="50" upright />
+                  <span>(</span>
+                  <MathSym base="Q" sub="0.50" />
+                  <span>)</span>
+                  <span className="mx-1">≤</span>
+                  <MathSym base="P" sub="10" upright />
+                  <span>(</span>
+                  <MathSym base="Q" sub="0.90" />
+                  <span>)</span>
+                </span>
+              }
+              pluggedIn={`${fmtCurrencyMM(p90)}  ≤  ${fmtCurrencyMM(p50)}  ≤  ${fmtCurrencyMM(p10)}  (${realizations} Monte Carlo runs)`}
               exactValue={`P90 ${fmtExactCurrencyMM(p90)} | P50 ${fmtExactCurrencyMM(p50)} | P10 ${fmtExactCurrencyMM(p10)}`}
-              unitNote="Units: $K = Thousands · $M = Millions · $B = Billions USD."
+              unitNote="Units: $K = Thousands · $M = Millions · $B = Billions USD. P90 means 90% probability of exceeding this value."
+              variables={[
+                { symbol: <MathSym base="P" sub="90" upright />, name: 'Conservative floor (10th percentile)', value: fmtCurrencyMM(p90) },
+                { symbol: <MathSym base="P" sub="50" upright />, name: 'Best / median estimate (50th pct)', value: fmtCurrencyMM(p50) },
+                { symbol: <MathSym base="P" sub="10" upright />, name: 'Upside estimate (90th percentile)', value: fmtCurrencyMM(p10) },
+                { symbol: <MathSym base="N" sub="MC" />, name: 'Monte Carlo ensemble realizations', value: `${realizations} runs` },
+              ]}
               source="SPE-PRMS 2018 Probabilistic Reserves & Uncertainty Standards."
               screen="history-match"
             />

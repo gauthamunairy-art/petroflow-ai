@@ -183,6 +183,17 @@ def build_grid_model_from_ingested(
                 {"name": "P-1", "type": "PRODUCER", "i": nx - 2, "j": ny - 2, "k1": 0, "k2": nz - 1, "bhp_bar": p_init * 0.45, "source": "default"},
             ]
 
+        equil = deck.get("equil") or []
+        owc_m = round(float(equil[2]) * l_fac, 1) if len(equil) >= 3 and float(equil[2]) > 0 else None
+        goc_m = round(float(equil[4]) * l_fac, 1) if len(equil) >= 5 and float(equil[4]) > 0 else None
+        if goc_m is not None and owc_m is not None and goc_m >= owc_m:
+            goc_m = None
+
+        act_mask_bool = act0 > 0
+        actnum_frac = round(float(np.mean(act0)), 4)
+        ntg_mean = round(float(np.mean(ntg0[act_mask_bool])) if act_mask_bool.any() else float(np.mean(ntg0)), 4)
+        poro_raw_mean = round(float(np.mean(poro0[act_mask_bool])) if act_mask_bool.any() else float(np.mean(poro0)), 4)
+
         return {
             "source": "eclipse_deck",
             "nx": nx,
@@ -193,6 +204,11 @@ def build_grid_model_from_ingested(
             "dy_m": max(2.0, dy_raw),
             "dz_m": max(1.0, dz_raw),
             "top_depth_m": max(300.0, tops_raw),
+            "actnum_frac": actnum_frac,
+            "ntg_mean": ntg_mean,
+            "poro_raw_mean": poro_raw_mean,
+            "owc_m": owc_m,
+            "goc_m": goc_m,
             "poro": poro,
             "permx": permx,
             "permz": permz,
@@ -289,6 +305,11 @@ def build_grid_model_from_ingested(
         "dy_m": round(dy_m, 2),
         "dz_m": round(dz_m, 2),
         "top_depth_m": 2650.0,
+        "actnum_frac": 1.0,
+        "ntg_mean": 1.0,
+        "poro_raw_mean": round(float(np.mean(poro)), 4),
+        "owc_m": None,
+        "goc_m": None,
         "poro": poro,
         "permx": permx,
         "permz": permz,
@@ -667,11 +688,20 @@ def run_3d_simulation(
             "nx": nx,
             "ny": ny,
             "nz": nz,
+            "orig_dims": grid.get("orig_dims", [nx, ny, nz]),
             "dx_m": round(dx, 2),
             "dy_m": round(dy, 2),
             "dz_m": round(dz, 2),
             "top_depth_m": round(base_top, 1),
             "active_cells": ncell,
+            "actnum_frac": grid.get("actnum_frac", 1.0),
+            "ntg_mean": grid.get("ntg_mean", 1.0),
+            "poro_raw_mean": grid.get("poro_raw_mean", round(float(np.mean(poro)), 4)),
+            "poro_eff_mean": round(float(np.mean(poro)), 4),
+            "bulk_vol_m3": round(float(ncell * cell_vol), 1),
+            "pore_vol_m3": round(float(np.sum(pv)), 1),
+            "owc_m": grid.get("owc_m"),
+            "goc_m": grid.get("goc_m"),
             "poro": np.round(poro.ravel(), 4).tolist(),
             "permx_md": np.round(permx.ravel(), 2).tolist(),
             "top_surface_m": top_surface.ravel().tolist(),
