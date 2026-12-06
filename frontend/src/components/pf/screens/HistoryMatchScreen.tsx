@@ -20,6 +20,7 @@ export function HistoryMatchScreen() {
 
   const [hmBusy, setHmBusy] = useState(false);
   const [hmError, setHmError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'match' | 'uncertainty' | 'validation'>('match');
   const [validation, setValidation] = useState<{
     status: string;
     passed_count: number;
@@ -85,16 +86,16 @@ export function HistoryMatchScreen() {
 
     return {
       backgroundColor: 'transparent',
-      grid: { left: 56, right: 16, top: 30, bottom: 26 },
+      grid: { left: 54, right: 16, top: 38, bottom: 26 },
       tooltip: { trigger: 'axis', backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
-      legend: { top: 0, right: 6, textStyle: { color: pal.slate, fontSize: 10 } },
+      legend: { top: 2, left: 48, itemGap: 14, textStyle: { color: pal.slate, fontSize: 10 } },
       xAxis: { type: 'category', data: xLabels, axisLabel: { color: pal.slate, fontSize: 9 }, axisLine: { lineStyle: { color: pal.grid } } },
-      yAxis: { type: 'value', name: rateUnit, nameTextStyle: { color: pal.slate, fontSize: 9 }, axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
+      yAxis: { type: 'value', name: rateUnit, nameTextStyle: { color: pal.slate, fontSize: 9, padding: [0, 0, 4, 0] }, axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
       series: [
-        { name: 'Posterior P10 (High)', type: 'line', data: p10Line, smooth: true, symbol: 'none', lineStyle: { color: pal.water, width: 1, type: 'dashed', opacity: 0.7 } },
-        { name: 'Posterior P90 (Low)', type: 'line', data: p90Line, smooth: true, symbol: 'none', lineStyle: { color: pal.water, width: 1, type: 'dashed', opacity: 0.7 } },
+        { name: 'P10', type: 'line', data: p10Line, smooth: true, symbol: 'none', lineStyle: { color: pal.water, width: 1, type: 'dashed', opacity: 0.7 } },
+        { name: 'P90', type: 'line', data: p90Line, smooth: true, symbol: 'none', lineStyle: { color: pal.water, width: 1, type: 'dashed', opacity: 0.7 } },
         {
-          name: 'Posterior P50 Match',
+          name: 'P50 Match',
           type: 'line',
           data: p50Line,
           smooth: true,
@@ -105,13 +106,20 @@ export function HistoryMatchScreen() {
               ? {
                   silent: true,
                   symbol: 'none',
-                  label: { formatter: 'Blind Hold-Out →', color: pal.gold, fontSize: 9 },
+                  label: {
+                    formatter: 'Hold-out →',
+                    position: 'insideStartTop',
+                    distance: 8,
+                    color: pal.gold,
+                    fontSize: 9.5,
+                    fontWeight: 600,
+                  },
                   lineStyle: { color: pal.gold, type: 'dashed', width: 1.5 },
                   data: [{ xAxis: holdIdx }],
                 }
               : undefined,
         },
-        { name: 'Observed History', type: 'scatter', data: obs, symbolSize: 6.5, itemStyle: { color: pal.ink, borderColor: pal.gold, borderWidth: 1 } },
+        { name: 'Observed', type: 'scatter', data: obs, symbolSize: 6.5, itemStyle: { color: pal.ink, borderColor: pal.gold, borderWidth: 1 } },
       ],
     };
   }, [hm, unitMode, pal]);
@@ -127,7 +135,7 @@ export function HistoryMatchScreen() {
     }
     return {
       backgroundColor: 'transparent',
-      grid: { left: 48, right: 16, top: 24, bottom: 26 },
+      grid: { left: 46, right: 16, top: 28, bottom: 26 },
       tooltip: { trigger: 'axis', backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
       xAxis: { type: 'category', data: conv.map((c) => c.label), axisLabel: { color: pal.slate, fontSize: 9 }, axisLine: { lineStyle: { color: pal.grid } } },
       yAxis: { type: 'value', name: 'Misfit (σ)', nameTextStyle: { color: pal.slate, fontSize: 9 }, axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
@@ -143,7 +151,14 @@ export function HistoryMatchScreen() {
           markLine: {
             silent: true,
             symbol: 'none',
-            label: { formatter: 'Gate <= 1.5σ', color: '#4ade80', fontSize: 9 },
+            label: {
+              formatter: 'Gate ≤ 1.5σ',
+              position: 'insideEndTop',
+              distance: 4,
+              color: '#4ade80',
+              fontSize: 9.5,
+              fontWeight: 600,
+            },
             lineStyle: { color: '#4ade80', type: 'dashed', width: 1.2 },
             data: [{ yAxis: 1.5 }],
           },
@@ -282,87 +297,158 @@ export function HistoryMatchScreen() {
   const hmGates: any[] = hm?.gates?.gates || [];
   const hmParams: any[] = hm?.parameters || [];
 
+  // Compact clutter-free gate card presentation
+  const cleanGateCards = useMemo(() => {
+    const gMap: Record<string, { title: string; value: string; target: string }> = {
+      misfit: {
+        title: 'Field Misfit',
+        value: hm?.gates?.nrms_misfit != null ? `${hm.gates.nrms_misfit}σ` : '—',
+        target: '≤ 1.5σ',
+      },
+      bias: {
+        title: 'Residual Bias',
+        value: hm?.gates?.bias_sigma != null ? `${hm.gates.bias_sigma}σ` : '—',
+        target: '|b| < 0.5σ',
+      },
+      pinning: {
+        title: 'Bound Pinning',
+        value: hm?.gates?.pinning_frac != null ? `${Math.round(hm.gates.pinning_frac * 100)}%` : '—',
+        target: '≤ 30%',
+      },
+      spread: {
+        title: 'Ensemble Spread',
+        value: hm?.gates?.spread_ratio != null ? `${Math.round(hm.gates.spread_ratio * 100)}%` : '—',
+        target: '≥ 15%',
+      },
+      holdout: {
+        title: 'Blind Hold-Out',
+        value: hm?.gates?.holdout_nrmse != null ? `${hm.gates.holdout_nrmse}` : '—',
+        target: 'NRMSE ≤ 0.35',
+      },
+    };
+    return hmGates.map((g) => {
+      const m = gMap[g.id];
+      return {
+        id: g.id,
+        passed: Boolean(g.passed),
+        title: m?.title || g.name,
+        value: m?.value || g.detail,
+        target: m?.target || g.threshold,
+        tooltip: `${g.name}: ${g.detail} (Gate: ${g.threshold})`,
+      };
+    });
+  }, [hm, hmGates]);
+
   return (
     <PetroFlowShell screen="history-match">
       <div className="space-y-4 max-w-[1460px] mx-auto">
-        {/* Top Banner: ES-MDA History Match Status + Controls */}
-        <div className="pf-card p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-display text-[17px] font-bold text-ink">
-                History Match (ES-MDA), Ensemble Uncertainty &amp; Validation
-              </h1>
-              <span
-                className="rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold"
-                style={
-                  hmStatus === 'PASSED'
-                    ? { backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }
-                    : hmStatus === 'PARTIAL'
-                    ? { backgroundColor: 'var(--c-chip-warn-bg)', color: 'var(--c-chip-warn-fg)' }
-                    : { backgroundColor: 'rgba(138,144,160,0.16)', color: 'var(--c-slate)' }
-                }
-              >
-                {hmStatus === 'NO_HISTORY_DATA' ? 'NO PRODUCTION HISTORY' : `HM ${hmStatus}`}
-              </span>
-              <MetricFormulaPopover
-                title="ES-MDA Ensemble History Match & Scenario P90/P50/P10"
-                meaning="Emerick & Reynolds (2012/2013) Ensemble Smoother with Multiple Data Assimilation calibrates log10 permeability, porosity, Swi, and Sor against observed production history, then propagates the re-simulated posterior ensemble into scenario NPV quantiles."
-                formulaNode={
-                  <span className="inline-flex items-center gap-1.5">
-                    <MathSym base="m" sub="k+1" />
-                    <span>=</span>
-                    <MathSym base="m" sub="k" />
-                    <span>+</span>
-                    <MathSym base="C" sub="md" />
-                    <span>(</span>
-                    <MathSym base="C" sub="dd" />
-                    <span>+ α</span>
-                    <MathSym base="C" sub="d" />
-                    <span>)<sup>−1</sup></span>
-                    <span>(</span>
-                    <MathSym base="d" sub="obs" />
-                    <span>−</span>
-                    <MathSym base="d" sub="sim" />
-                    <span>)</span>
-                  </span>
-                }
-                pluggedIn={`Scenario Estimates: P90 ${fmtCurrencyMM(p90)} ≤ P50 ${fmtCurrencyMM(p50)} ≤ P10 ${fmtCurrencyMM(p10)} (${resMembers} re-simulated reservoir members × ${realizations} draws)`}
-                exactValue={`P90 ${fmtExactCurrencyMM(p90)} | P50 ${fmtExactCurrencyMM(p50)} | P10 ${fmtExactCurrencyMM(p10)}`}
-                unitNote="Exceedance convention: P90 = low conservative 10th percentile, P50 = median, P10 = upside 90th percentile. Note: software estimates are scenario uncertainty bounds, not certified SEC/PRMS booked reserves."
-                variables={[
-                  { symbol: <MathSym base="N" sub="e" />, name: 'ES-MDA ensemble members', value: `${hm?.n_ensemble ?? 12} members × ${hm?.n_assim ?? 0} iterations` },
-                  { symbol: <MathSym base="J" />, name: 'Normalized RMS field misfit', value: hm?.gates?.nrms_misfit != null ? `${hm.gates.nrms_misfit}σ (gate <= 1.5σ)` : 'No history uploaded' },
-                  { symbol: <MathSym base="N" sub="res" />, name: 'Re-simulated forecast members', value: `${resMembers} distinct 3D models` },
-                  { symbol: <MathSym base="σ" sup="2" />, name: 'NPV Variance Split (Res / Econ)', value: `${resVarPct}% Reservoir · ${econVarPct}% Economic` },
-                ]}
-                source="Emerick & Reynolds (2012/2013) ES-MDA + Real 3D Ensemble Propagation (PetroFlow Audit Phases 4 & 5)."
-                screen="history-match"
-              />
+        {/* Top Header: Clean & Concise */}
+        <div className="pf-card px-4 py-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-[17px] font-bold text-ink">
+                  History Match &amp; Uncertainty
+                </h1>
+                <span
+                  className="rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold"
+                  style={
+                    hmStatus === 'PASSED'
+                      ? { backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }
+                      : hmStatus === 'PARTIAL'
+                      ? { backgroundColor: 'var(--c-chip-warn-bg)', color: 'var(--c-chip-warn-fg)' }
+                      : { backgroundColor: 'rgba(138,144,160,0.16)', color: 'var(--c-slate)' }
+                  }
+                >
+                  {hmStatus === 'NO_HISTORY_DATA' ? 'NO HISTORY' : `HM ${hmStatus}`}
+                </span>
+                <MetricFormulaPopover
+                  title="ES-MDA Ensemble History Match & Scenario P90/P50/P10"
+                  meaning="Emerick & Reynolds (2012/2013) Ensemble Smoother with Multiple Data Assimilation calibrates log10 permeability, porosity, Swi, and Sor against observed production history, then propagates the re-simulated posterior ensemble into scenario NPV quantiles."
+                  formulaNode={
+                    <span className="inline-flex items-center gap-1.5">
+                      <MathSym base="m" sub="k+1" />
+                      <span>=</span>
+                      <MathSym base="m" sub="k" />
+                      <span>+</span>
+                      <MathSym base="C" sub="md" />
+                      <span>(</span>
+                      <MathSym base="C" sub="dd" />
+                      <span>+ α</span>
+                      <MathSym base="C" sub="d" />
+                      <span>)<sup>−1</sup></span>
+                      <span>(</span>
+                      <MathSym base="d" sub="obs" />
+                      <span>−</span>
+                      <MathSym base="d" sub="sim" />
+                      <span>)</span>
+                    </span>
+                  }
+                  pluggedIn={`P90 ${fmtCurrencyMM(p90)} ≤ P50 ${fmtCurrencyMM(p50)} ≤ P10 ${fmtCurrencyMM(p10)} (${resMembers} re-simulated models × ${realizations} draws)`}
+                  exactValue={`P90 ${fmtExactCurrencyMM(p90)} | P50 ${fmtExactCurrencyMM(p50)} | P10 ${fmtExactCurrencyMM(p10)}`}
+                  unitNote="Exceedance convention: P90 = conservative 10th percentile, P50 = median, P10 = upside 90th percentile. Software scenario bounds are not certified SEC/PRMS booked reserves."
+                  variables={[
+                    { symbol: <MathSym base="N" sub="e" />, name: 'ES-MDA ensemble', value: `${hm?.n_ensemble ?? 12} members × ${hm?.n_assim ?? 0} passes` },
+                    { symbol: <MathSym base="J" />, name: 'Field misfit', value: hm?.gates?.nrms_misfit != null ? `${hm.gates.nrms_misfit}σ (≤ 1.5σ)` : 'No history' },
+                    { symbol: <MathSym base="N" sub="res" />, name: 'Re-simulated models', value: `${resMembers} distinct 3D runs` },
+                    { symbol: <MathSym base="σ" sup="2" />, name: 'Variance split', value: `${resVarPct}% Res · ${econVarPct}% Econ` },
+                  ]}
+                  source="Emerick & Reynolds (2012/2013) ES-MDA + Real 3D Ensemble Propagation."
+                  screen="history-match"
+                />
+              </div>
+              <p className="text-[11px] text-slate">
+                {hm?.has_observed_history
+                  ? `ES-MDA (${hm.n_assim ?? 3} × ${hm.n_ensemble ?? 12}) · ${hm.gates.passed_count}/${hm.gates.total_gates} gates passed · Hold-out ${hm.gates.holdout_nrmse ?? 'N/A'}`
+                  : 'No production history uploaded — showing prior ensemble uncertainty & analytical validation.'}
+              </p>
             </div>
-            <p className="text-[11.5px] text-slate">
-              {hm?.has_observed_history
-                ? `${hm.method} · ${hm.gates.passed_count}/${hm.gates.total_gates} quality gates passed · Blind hold-out NRMSE: ${hm.gates.holdout_nrmse ?? 'N/A'}`
-                : hm?.detail || 'Upload production history (Volve, Draugen, or custom CSV/Excel) to run ES-MDA history matching.'}
-            </p>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={hmBusy || !activeStudyId}
+                onClick={handleRunEsmda}
+                className="pf-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${hmBusy ? 'animate-spin' : ''}`} />
+                <span>{hmBusy ? 'Running...' : 'Re-Run ES-MDA'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => sendMessage('history-match', 'Audit the ES-MDA history match gates, blind hold-out error, and Reservoir vs Economic NPV variance decomposition.')}
+                className="pf-btn-primary px-3.5 py-1.5 text-xs"
+              >
+                Audit with Agent
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={hmBusy || !activeStudyId}
-              onClick={handleRunEsmda}
-              className="pf-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${hmBusy ? 'animate-spin' : ''}`} />
-              <span>{hmBusy ? 'Running ES-MDA...' : 'Run ES-MDA Match'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => sendMessage('history-match', 'Audit the ES-MDA history match gates, blind hold-out error, and Reservoir vs Economic NPV variance decomposition.')}
-              className="pf-btn-primary px-3.5 py-1.5 text-xs"
-            >
-              Ask Agent to Audit Match
-            </button>
+          {/* Clean Section Switcher — Keeps Screen Focused & Clutter-Free */}
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-2.5">
+            {(
+              [
+                { id: 'match', label: 'Match & Diagnostics' },
+                { id: 'uncertainty', label: `Uncertainty & Tornado (${resMembers} Models)` },
+                {
+                  id: 'validation',
+                  label: `Calibration & Validation${validation ? ` (${validation.passed_count}/${validation.total_checks})` : ''}`,
+                },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors ${
+                  activeTab === t.id
+                    ? 'bg-flow text-on-flow font-semibold'
+                    : 'bg-raised/70 text-slate border border-line hover:text-ink'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -372,229 +458,239 @@ export function HistoryMatchScreen() {
           </div>
         )}
 
-        {/* 5 Industry HM Quality Gates */}
-        {hmGates.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-            {hmGates.map((g) => (
-              <div key={g.id} className="pf-card px-3.5 py-3 space-y-1">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="text-[11px] font-medium text-slate leading-tight">{g.name}</span>
-                  {g.passed ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-                  ) : (
-                    <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
-                  )}
-                </div>
-                <div className="font-mono text-[13px] font-bold text-ink">{g.detail}</div>
-                <div className="text-[10px] font-mono text-slate">Gate: {g.threshold}</div>
+        {/* TAB 1: Match & Diagnostics */}
+        {activeTab === 'match' && (
+          <div className="space-y-4">
+            {/* 5 Crisp 1-Metric Gate KPI Cards */}
+            {cleanGateCards.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                {cleanGateCards.map((g) => (
+                  <div key={g.id} title={g.tooltip} className="pf-card px-3.5 py-3 flex flex-col justify-between gap-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-medium text-slate truncate">{g.title}</span>
+                      {g.passed ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      )}
+                    </div>
+                    <div className="font-mono text-[19px] font-bold text-ink tracking-tight tabular-nums">
+                      {g.value}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate/85">Target {g.target}</div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        )}
+            )}
 
-        {/* Row 1: Observed vs Posterior Match Plot + ES-MDA Convergence */}
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-          <div className="pf-card p-3.5 xl:col-span-2">
-            <EChartBox
-              title="Observed History vs ES-MDA Posterior Ensemble (P10–P50–P90 + Blind Hold-Out)"
-              option={hmSeriesOpt}
-              height={265}
-              toolbar
-              explainScreen="history-match"
-              explainer={{
-                whatItIs: 'Real observed field production points plotted against the ES-MDA posterior 3D reservoir ensemble (P10–P90 band and P50 median), with the final 20% held out blind to test predictive generalization.',
-                howItHelps: 'Reveals whether the calibrated model genuinely reproduces historical decline and generalizes out-of-sample before trusting any FDP optimization.',
-                contextSummary: { hm_status: hmStatus, nrms_misfit: hm?.gates?.nrms_misfit ?? null, holdout_nrmse: hm?.gates?.holdout_nrmse ?? null },
-              }}
-            />
-          </div>
-          <div className="pf-card p-3.5">
-            <EChartBox
-              title="ES-MDA Misfit Convergence (σ)"
-              option={convOpt}
-              height={265}
-              explainScreen="history-match"
-            />
-          </div>
-        </div>
+            {/* Observed vs Posterior Match Plot + ES-MDA Convergence */}
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+              <div className="pf-card p-3.5 xl:col-span-2">
+                <EChartBox
+                  title="Observed vs Posterior Ensemble"
+                  option={hmSeriesOpt}
+                  height={270}
+                  toolbar
+                  explainScreen="history-match"
+                  explainer={{
+                    whatItIs: 'Observed field production points vs the ES-MDA posterior 3D reservoir ensemble (P10–P90 band and P50 median), with the final 20% held out blind.',
+                    howItHelps: 'Shows whether the calibrated model genuinely reproduces historical decline and generalizes out-of-sample.',
+                    contextSummary: { hm_status: hmStatus, nrms_misfit: hm?.gates?.nrms_misfit ?? null, holdout_nrmse: hm?.gates?.holdout_nrmse ?? null },
+                  }}
+                />
+              </div>
+              <div className="pf-card p-3.5">
+                <EChartBox
+                  title="Misfit Convergence (σ)"
+                  option={convOpt}
+                  height={270}
+                  explainScreen="history-match"
+                />
+              </div>
+            </div>
 
-        {/* Row 1b: 45-deg Parity Plot + Normalized Residual Histogram (§6.4) */}
-        {hm?.has_observed_history && (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <div className="pf-card p-3.5">
-              <EChartBox
-                title="Observed vs Simulated Parity Plot (45° Identity Line)"
-                option={parityOpt}
-                height={235}
-                explainScreen="history-match"
-              />
-            </div>
-            <div className="pf-card p-3.5">
-              <EChartBox
-                title="Normalized Residual Histogram ((Sim − Obs) / σ)"
-                option={residHistOpt}
-                height={235}
-                explainScreen="history-match"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Prior vs Posterior Parameter Calibration Table */}
-        {hmParams.length > 0 && (
-          <div className="pf-card p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[13px] font-semibold text-ink">Prior vs Posterior Parameter Shift (ES-MDA)</h2>
-              <span className="text-[10.5px] font-mono text-slate">{hm?.n_ensemble ?? 12} Latin Hypercube members</span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-line text-[11px] text-slate">
-                    <th className="py-1.5 pr-3 font-medium">Parameter</th>
-                    <th className="py-1.5 px-3 font-medium">Prior Bounds</th>
-                    <th className="py-1.5 px-3 font-medium">Prior Mean ± Std</th>
-                    <th className="py-1.5 px-3 font-medium">Posterior Mean ± Std</th>
-                    <th className="py-1.5 pl-3 font-medium">Spread Retained</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line font-mono">
-                  {hmParams.map((p) => {
-                    const ret = p.prior_std > 1e-6 ? Math.round((p.post_std / p.prior_std) * 100) : 100;
-                    return (
-                      <tr key={p.key} className="hover:bg-raised/50">
-                        <td className="py-2 pr-3 font-sans font-medium text-ink">{p.label}</td>
-                        <td className="py-2 px-3 text-slate">[{p.bounds[0]}, {p.bounds[1]}] {p.unit}</td>
-                        <td className="py-2 px-3 text-slate">{p.prior_mean} ± {p.prior_std}</td>
-                        <td className="py-2 px-3 text-flow-soft font-semibold">{p.post_mean} ± {p.post_std}</td>
-                        <td className="py-2 pl-3 text-ink">{ret}%</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* Row 2: Re-Simulated Ensemble Scenario Uncertainty + Variance Decomposition + Real Re-Simulated Tornado */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <div className="pf-card p-3.5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-              <span className="text-[11px] font-mono text-slate">
-                Method: <strong className="text-ink">{resMembers > 1 ? `${resMembers} Re-Simulated 3D Models × ${realizations} Economic Draws` : 'Economic + Rate Scaling'}</strong>
-              </span>
-              <span className="text-[11px] font-mono text-flow-soft">
-                Variance Split: {resVarPct}% Reservoir · {econVarPct}% Economic
-              </span>
-            </div>
-            <div className="h-2 w-full rounded-full overflow-hidden bg-raised flex">
-              <div style={{ width: `${resVarPct}%` }} className="bg-flow h-full" title={`Reservoir Uncertainty: ${resVarPct}%`} />
-              <div style={{ width: `${econVarPct}%` }} className="bg-gold h-full" title={`Economic Uncertainty: ${econVarPct}%`} />
-            </div>
-            <EChartBox
-              title="Scenario After-Tax NPV Uncertainty (P90 / P50 / P10)"
-              option={speBarOpt}
-              height={240}
-              toolbar
-              explainScreen="history-match"
-              explainer={{
-                whatItIs: `Scenario P90/P50/P10 after-tax NPV quantiles propagated from ${resMembers} re-simulated posterior 3D reservoir models paired with ${realizations} economic realizations.`,
-                howItHelps: 'Separates subsurface reservoir risk from oil price/CAPEX risk before investment decisions.',
-                contextSummary: { p90, p50, p10, reservoir_variance_pct: resVarPct, economic_variance_pct: econVarPct },
-              }}
-            />
-          </div>
-
-          <div className="pf-card p-3.5">
-            <EChartBox
-              title="Re-Simulated Reservoir (★) & Economic Sensitivity Tornado"
-              option={tornadoOpt}
-              height={285}
-              toolbar
-              explainScreen="history-match"
-              explainer={{
-                whatItIs: 'Tornado sensitivity chart where ★ drivers (Permeability, Porosity, Sor) were actually re-simulated through the 3D TPFA-IMPES solver rather than estimated by rate multipliers.',
-                howItHelps: 'Shows which real subsurface properties vs commercial assumptions dominate project NPV.',
-                contextSummary: { p50_npv: p50, spread_p10_p90: Number((p10 - p90).toFixed(1)) },
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Row 3: Live Analytical Validation Scorecard + Initialization QC (Phase 1.5 & §14.1) */}
-        <div className="pf-card p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-flow-soft" />
-              <h2 className="text-[13px] font-semibold text-ink">
-                Engine Validation Scorecard &amp; Initialization QC
-              </h2>
-              <AIExplainer
-                title="Analytical Validation & Initialization QC"
-                whatItIs="Live deterministic checks comparing PetroFlow's 3D screening proxy against textbook closed-form analytical solutions (Peaceman, Buckley-Leverett/Welge, independent mass balance) plus this study's t=0 Initialization QC."
-                howItHelps="Provides transparent, measured error bounds so engineers know exactly what the screening proxy verifies and when full-physics OPM Flow is required."
-                screen="history-match"
-              />
-            </div>
-            {validation && (
-              <span
-                className="rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold"
-                style={{ backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }}
-              >
-                {validation.passed_count}/{validation.total_checks} Analytical Checks {validation.status}
-              </span>
+            {/* 45-deg Parity Plot + Normalized Residual Histogram */}
+            {hm?.has_observed_history && (
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <div className="pf-card p-3.5">
+                  <EChartBox
+                    title="Parity Plot (Obs vs Sim)"
+                    option={parityOpt}
+                    height={240}
+                    explainScreen="history-match"
+                  />
+                </div>
+                <div className="pf-card p-3.5">
+                  <EChartBox
+                    title="Residual Distribution (σ)"
+                    option={residHistOpt}
+                    height={240}
+                    explainScreen="history-match"
+                  />
+                </div>
+              </div>
             )}
           </div>
+        )}
 
-          {initQc && (
-            <div className="rounded-[10px] border border-line bg-raised/45 px-3 py-2 text-[11.5px] flex flex-wrap items-center justify-between gap-2">
-              <span className="text-ink font-medium">{initQc.detail}</span>
-              <span className="font-mono text-[10.5px] text-slate">RelPerm Source: {initQc.relperm_source}</span>
+        {/* TAB 2: Re-Simulated Ensemble Uncertainty & Tornado */}
+        {activeTab === 'uncertainty' && (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <div className="pf-card p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <span className="text-[11px] font-mono text-slate">
+                  <strong className="text-ink">{resMembers} Re-Simulated Models</strong> × {realizations} Draws
+                </span>
+                <span className="text-[11px] font-mono text-flow-soft">
+                  {resVarPct}% Reservoir · {econVarPct}% Economic
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full overflow-hidden bg-raised flex">
+                <div style={{ width: `${resVarPct}%` }} className="bg-flow h-full" title={`Reservoir Uncertainty: ${resVarPct}%`} />
+                <div style={{ width: `${econVarPct}%` }} className="bg-gold h-full" title={`Economic Uncertainty: ${econVarPct}%`} />
+              </div>
+              <EChartBox
+                title="NPV Uncertainty (P90 / P50 / P10)"
+                option={speBarOpt}
+                height={255}
+                toolbar
+                explainScreen="history-match"
+                explainer={{
+                  whatItIs: `Scenario P90/P50/P10 after-tax NPV quantiles propagated from ${resMembers} re-simulated posterior 3D reservoir models paired with ${realizations} economic realizations.`,
+                  howItHelps: 'Separates subsurface reservoir risk from oil price/CAPEX risk.',
+                  contextSummary: { p90, p50, p10, reservoir_variance_pct: resVarPct, economic_variance_pct: econVarPct },
+                }}
+              />
             </div>
-          )}
 
-          {validation && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-line text-[11px] text-slate">
-                    <th className="py-1.5 pr-3 font-medium">Benchmark</th>
-                    <th className="py-1.5 px-3 font-medium">Measured</th>
-                    <th className="py-1.5 px-3 font-medium">Reference Truth</th>
-                    <th className="py-1.5 px-3 font-medium">Error / Tol</th>
-                    <th className="py-1.5 pl-3 font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {validation.checks.map((c) => (
-                    <tr key={c.id} className="hover:bg-raised/40">
-                      <td className="py-2 pr-3 font-medium text-ink">
-                        <div>{c.name}</div>
-                        <div className="text-[10px] text-slate">{c.source}</div>
-                      </td>
-                      <td className="py-2 px-3 font-mono text-ink">{c.measured}</td>
-                      <td className="py-2 px-3 font-mono text-slate">{c.reference}</td>
-                      <td className="py-2 px-3 font-mono text-slate">{c.error_pct}% ({c.tolerance})</td>
-                      <td className="py-2 pl-3">
-                        <span
-                          className="rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold"
-                          style={
-                            c.passed
-                              ? { backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }
-                              : { backgroundColor: 'var(--c-chip-warn-bg)', color: 'var(--c-chip-warn-fg)' }
-                          }
-                        >
-                          {c.passed ? 'PASS' : 'WARN'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="pf-card p-3.5">
+              <EChartBox
+                title="Sensitivity Tornado (★ Re-Simulated)"
+                option={tornadoOpt}
+                height={295}
+                toolbar
+                explainScreen="history-match"
+                explainer={{
+                  whatItIs: 'Tornado sensitivity chart where ★ drivers (Permeability, Porosity, Sor) were re-simulated through the 3D TPFA-IMPES solver.',
+                  howItHelps: 'Shows which real subsurface properties vs commercial assumptions dominate NPV.',
+                  contextSummary: { p50_npv: p50, spread_p10_p90: Number((p10 - p90).toFixed(1)) },
+                }}
+              />
             </div>
-          )}
-        </div>
+          </div>
+        )}
+
+        {/* TAB 3: Calibration Table + Analytical Validation Scorecard */}
+        {activeTab === 'validation' && (
+          <div className="space-y-4">
+            {hmParams.length > 0 && (
+              <div className="pf-card p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-[13px] font-semibold text-ink">Prior vs Posterior Calibration</h2>
+                  <span className="text-[10.5px] font-mono text-slate">{hm?.n_ensemble ?? 12} LHS members</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-line text-[11px] text-slate">
+                        <th className="py-1.5 pr-3 font-medium">Parameter</th>
+                        <th className="py-1.5 px-3 font-medium">Bounds</th>
+                        <th className="py-1.5 px-3 font-medium">Prior</th>
+                        <th className="py-1.5 px-3 font-medium">Posterior</th>
+                        <th className="py-1.5 pl-3 font-medium">Spread</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line font-mono">
+                      {hmParams.map((p) => {
+                        const ret = p.prior_std > 1e-6 ? Math.round((p.post_std / p.prior_std) * 100) : 100;
+                        return (
+                          <tr key={p.key} className="hover:bg-raised/50">
+                            <td className="py-2 pr-3 font-sans font-medium text-ink">{p.label}</td>
+                            <td className="py-2 px-3 text-slate">[{p.bounds[0]}, {p.bounds[1]}]</td>
+                            <td className="py-2 px-3 text-slate">{p.prior_mean} ± {p.prior_std}</td>
+                            <td className="py-2 px-3 text-flow-soft font-semibold">{p.post_mean} ± {p.post_std}</td>
+                            <td className="py-2 pl-3 text-ink">{ret}%</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="pf-card p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-flow-soft" />
+                  <h2 className="text-[13px] font-semibold text-ink">Solver Validation &amp; Init QC</h2>
+                  <AIExplainer
+                    title="Analytical Validation & Initialization QC"
+                    whatItIs="Live deterministic checks comparing PetroFlow's 3D screening proxy against 6 textbook closed-form analytical solutions plus this study's t=0 Initialization QC."
+                    howItHelps="Provides transparent, measured error bounds so engineers know exactly what the screening proxy verifies."
+                    screen="history-match"
+                  />
+                </div>
+                {validation && (
+                  <span
+                    className="rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold"
+                    style={{ backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }}
+                  >
+                    {validation.passed_count}/{validation.total_checks} {validation.status}
+                  </span>
+                )}
+              </div>
+
+              {initQc && (
+                <div className="rounded-[10px] border border-line bg-raised/45 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-ink font-medium">{initQc.detail}</span>
+                  <span className="font-mono text-[10px] text-slate">RelPerm: {initQc.relperm_source}</span>
+                </div>
+              )}
+
+              {validation && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-line text-[11px] text-slate">
+                        <th className="py-1.5 pr-3 font-medium">Benchmark</th>
+                        <th className="py-1.5 px-3 font-medium">Measured</th>
+                        <th className="py-1.5 px-3 font-medium">Reference</th>
+                        <th className="py-1.5 px-3 font-medium">Error</th>
+                        <th className="py-1.5 pl-3 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {validation.checks.map((c) => (
+                        <tr key={c.id} className="hover:bg-raised/40">
+                          <td className="py-2 pr-3 font-medium text-ink">
+                            <div>{c.name}</div>
+                            <div className="text-[10px] text-slate">{c.source}</div>
+                          </td>
+                          <td className="py-2 px-3 font-mono text-ink">{c.measured}</td>
+                          <td className="py-2 px-3 font-mono text-slate">{c.reference}</td>
+                          <td className="py-2 px-3 font-mono text-slate">{c.error_pct}% ({c.tolerance})</td>
+                          <td className="py-2 pl-3">
+                            <span
+                              className="rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold"
+                              style={
+                                c.passed
+                                  ? { backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }
+                                  : { backgroundColor: 'var(--c-chip-warn-bg)', color: 'var(--c-chip-warn-fg)' }
+                              }
+                            >
+                              {c.passed ? 'PASS' : 'WARN'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </PetroFlowShell>
   );

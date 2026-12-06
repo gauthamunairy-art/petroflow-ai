@@ -305,24 +305,30 @@ export function PetroFlowShell({
 
       {/* Honest Solver Fidelity, Init QC & History-Match Status Strip (§6.6 / §6.7) */}
       {activeStudy && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-basin/85 px-3 sm:px-4 py-1 text-[10.5px] shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-basin/85 px-3 sm:px-4 py-1 text-[10.5px] shrink-0 overflow-hidden">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
             <Link
               href="/workspace/history-match"
-              className="inline-flex items-center gap-1 rounded-full border border-line bg-panel px-2 py-0.5 font-mono text-[10px] text-ink hover:border-flow transition-colors"
-              title="Click to inspect analytical validation & history match gates"
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel px-2.5 py-0.5 font-mono text-[10px] text-ink hover:border-flow transition-colors shrink-0"
+              title="Built-in 2-Phase TPFA-IMPES Screening Proxy (validated against 6 analytical benchmarks). Switch to Docker/GitHub Actions OPM Flow for full black-oil physics."
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-gold" />
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  activeStudy.solver_tier === 'simulator' || activeStudy.solver_tier === 'opm_flow_verified'
+                    ? 'bg-emerald-400'
+                    : 'bg-gold'
+                }`}
+              />
               <span>
-                {activeStudy.solver_tier === 'simulator'
-                  ? 'OPM Flow (Full Physics)'
-                  : 'Screening Proxy (Analytically Validated · not OPM Flow)'}
+                {activeStudy.solver_tier === 'simulator' || activeStudy.solver_tier === 'opm_flow_verified'
+                  ? 'OPM Flow Verified'
+                  : '2-Phase Screening Proxy · Not OPM Flow'}
               </span>
             </Link>
 
             {activeStudy.results?.init_qc && (
               <span
-                className="inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px]"
+                className="inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] shrink-0"
                 style={
                   activeStudy.results.init_qc.passed
                     ? { backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }
@@ -346,11 +352,11 @@ export function PetroFlowShell({
               return (
                 <Link
                   href="/workspace/history-match"
-                  className="inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] hover:opacity-90"
+                  className="inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] hover:opacity-90 shrink-0"
                   style={style}
                   title="History Match Gate Status — click to open ES-MDA History Match"
                 >
-                  HM: {hmSt === 'NO_HISTORY_DATA' ? 'No History Uploaded' : hmSt}
+                  HM: {hmSt === 'NO_HISTORY_DATA' ? 'No History' : hmSt}
                 </Link>
               );
             })()}
@@ -358,7 +364,7 @@ export function PetroFlowShell({
 
           {activeStudy.results?.proxy_applicability?.reasons?.length > 0 && (
             <span
-              className="hidden md:inline-block truncate max-w-[440px] font-mono text-[10px] text-gold"
+              className="hidden lg:inline-block min-w-0 truncate max-w-[280px] xl:max-w-[360px] font-mono text-[10px] text-gold"
               title={(activeStudy.results?.proxy_applicability?.reasons || []).join(' | ')}
             >
               ⚠ {activeStudy.results?.proxy_applicability?.reasons?.[0]}
