@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     LLM_API_KEY: str = ""
     LLM_MODEL: str = ""
     LLM_MAX_RPM: int = Field(default=35, ge=1, le=40)
-    LLM_TIMEOUT_SECONDS: float = Field(default=180.0, ge=5)
+    LLM_TIMEOUT_SECONDS: float = Field(default=240.0, ge=5)
     LLM_CACHE_TTL_SECONDS: int = Field(default=24 * 3600, ge=0)
     # Legacy names kept for compatibility with the previous backend/.env
     NVIDIA_API_KEY: str = ""

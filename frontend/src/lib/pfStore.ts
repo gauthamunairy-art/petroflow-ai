@@ -217,6 +217,7 @@ interface PFState {
   // Persistent study agent memory
   messages: AgentMessage[];
   sending: boolean;
+  sendingStage: string;
   sendMessage: (screen: ScreenSlug, prompt: string, overrideContext?: ViewContextSnapshot) => Promise<void>;
   clearMemory: () => Promise<void>;
   triggerAutostart: (studyId: string, trigger?: string) => Promise<void>;
@@ -587,6 +588,7 @@ export const usePFStore = create<PFState>((set, get) => ({
 
   messages: [],
   sending: false,
+  sendingStage: '',
 
   triggerAutostart: async (studyId: string, trigger = 'open') => {
     set({ sending: true });
@@ -629,6 +631,7 @@ export const usePFStore = create<PFState>((set, get) => ({
     };
     set((s) => ({
       sending: true,
+      sendingStage: 'Starting PetroFlow Agent...',
       agentCollapsed: false,
       messages: [...s.messages, userMsg],
     }));
@@ -644,7 +647,16 @@ export const usePFStore = create<PFState>((set, get) => ({
 
     if (activeId && activeId !== 'kestrel-demo' && get().backendOnline) {
       try {
-        const res = await api.askCopilot(activeId, trimmed, [], vc, get().webSearchEnabled);
+        const res = await api.askCopilot(
+          activeId,
+          trimmed,
+          [],
+          vc,
+          get().webSearchEnabled,
+          (stage, elapsed) => {
+            set({ sendingStage: elapsed > 0 ? `${stage} (${Math.round(elapsed)}s)` : stage });
+          }
+        );
         const agentMsg: AgentMessage = {
           id: `a-${Date.now()}`,
           role: 'agent',
@@ -672,6 +684,7 @@ export const usePFStore = create<PFState>((set, get) => ({
         const nextRoute = res.navigate_route ? ROUTE_TO_SCREEN[res.navigate_route] || null : null;
         set((s) => ({
           sending: false,
+          sendingStage: '',
           messages: [...s.messages, agentMsg],
           activePopup: res.popup || s.activePopup,
           pendingRoute: nextRoute,
@@ -685,10 +698,10 @@ export const usePFStore = create<PFState>((set, get) => ({
         const errMsg: AgentMessage = {
           id: `err-${Date.now()}`,
           role: 'agent',
-          text: `Agent request failed: ${err instanceof Error ? err.message : 'Backend error'}. Verify the FastAPI backend is running on port 8000.`,
+          text: `Agent request failed: ${err instanceof Error ? err.message : 'Backend error'}. Verify the backend service is awake and reachable.`,
           source: 'error',
         };
-        set((s) => ({ sending: false, messages: [...s.messages, errMsg] }));
+        set((s) => ({ sending: false, sendingStage: '', messages: [...s.messages, errMsg] }));
         return;
       }
     }

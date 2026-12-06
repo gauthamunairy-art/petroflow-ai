@@ -15,10 +15,11 @@ Capabilities:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -1010,7 +1011,11 @@ async def _llm_chat_with_tools(messages: list[dict[str, Any]], use_tools: bool =
 
     allowed, _, retry_after = _nim_limiter.allow("global")
     if not allowed:
-        return {"ok": False, "reason": f"Rate limit reached ({settings.LLM_MAX_RPM} RPM). Retry in {retry_after:.1f}s"}
+        if retry_after <= 8.0:
+            await asyncio.sleep(max(0.5, retry_after))
+            allowed, _, retry_after = _nim_limiter.allow("global")
+        if not allowed:
+            return {"ok": False, "reason": f"Rate limit reached ({settings.LLM_MAX_RPM} RPM). Retry in {retry_after:.1f}s"}
 
     headers = {"Authorization": f"Bearer {cfg['api_key']}", "Content-Type": "application/json"}
     # Omit max_tokens so NVIDIA NIM / OpenAI-compatible reasoning models use their full native output + thinking budget without artificial truncation.
@@ -1029,6 +1034,11 @@ async def _llm_chat_with_tools(messages: list[dict[str, Any]], use_tools: bool =
     try:
         async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT_SECONDS) as client:
             resp = await client.post(f"{cfg['base_url']}/chat/completions", headers=headers, json=payload)
+            # Respect NVIDIA NIM 40 RPM limit gracefully with one polite backoff if 429 occurs
+            if resp.status_code == 429:
+                wait_s = min(6.0, float(resp.headers.get("Retry-After", "3") or 3))
+                await asyncio.sleep(max(1.5, wait_s))
+                resp = await client.post(f"{cfg['base_url']}/chat/completions", headers=headers, json=payload)
             if resp.status_code != 200:
                 detail = ""
                 try:
@@ -1561,8 +1571,17 @@ async def run_agent_turn(
     dry_run_launch: bool = False,
     view_context: dict[str, Any] | None = None,
     enable_web: bool = True,
+    progress_cb: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Run a multi-step autonomous tool-calling turn with critic verification, web search, view context, and persistent memory."""
+    def _emit_stage(msg: str) -> None:
+        if progress_cb:
+            try:
+                progress_cb(msg)
+            except Exception:
+                pass
+
+    _emit_stage("Reviewing study memory & security guardrails...")
     if persist:
         store.add_agent_message(study["id"], "user", question)
 
@@ -1612,8 +1631,14 @@ async def run_agent_turn(
 
     reply: dict[str, Any] | None = None
     for _round in range(5):
+        _emit_stage(
+            "Thinking deeply with NVIDIA NIM..."
+            if _round == 0
+            else f"Synthesizing tool evidence (reasoning pass {_round + 1})..."
+        )
         res = await _llm_chat_with_tools(messages, use_tools=True)
         if not res["ok"]:
+            _emit_stage("Running deterministic reservoir physics planner...")
             reply = _run_local_react_agent(
                 study, question, res.get("reason", "LLM unavailable"),
                 dry_run_launch=dry_run_launch, view_context=view_context, enable_web=enable_web,
@@ -1625,6 +1650,7 @@ async def run_agent_turn(
 
         tcalls = res.get("tool_calls") or []
         if not tcalls:
+            _emit_stage("Verifying numeric groundedness & formatting report...")
             final_text = res.get("content") or "Completed analysis."
             reply = _format_agent_reply(final_text, thoughts, tool_steps, merged_actions, study, question, f"llm_react:{res['model']}")
             break
@@ -1636,6 +1662,7 @@ async def run_agent_turn(
         for tc in bounded_tcalls:
             fn = tc.get("function", {})
             fname = fn.get("name", "")
+            _emit_stage(f"Running engineering tool: {fname}...")
             try:
                 fargs = json.loads(fn.get("arguments") or "{}")
                 if not isinstance(fargs, dict):
@@ -1697,6 +1724,7 @@ async def run_agent_turn(
                 reply["ui_widgets"] = existing_widgets
 
     if reply is None:
+        _emit_stage("Writing final Principal Reservoir Engineer analysis...")
         final = await _llm_chat_with_tools(messages, use_tools=False)
         if final["ok"] and final.get("content"):
             if final.get("reasoning"):

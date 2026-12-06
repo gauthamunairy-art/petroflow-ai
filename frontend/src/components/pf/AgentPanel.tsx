@@ -151,6 +151,7 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
   const openTweakDrawer = usePFStore((s) => s.openTweakDrawer);
   const messages = usePFStore((s) => s.messages);
   const sending = usePFStore((s) => s.sending);
+  const sendingStage = usePFStore((s) => s.sendingStage);
   const sendMessage = usePFStore((s) => s.sendMessage);
   const clearMemory = usePFStore((s) => s.clearMemory);
   const pendingRoute = usePFStore((s) => s.pendingRoute);
@@ -469,7 +470,7 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
           {sending && (
             <div className="flex items-center gap-2.5 py-2 text-xs text-slate">
               <Brain className="h-4 w-4 text-gold pf-breathe shrink-0" />
-              <span>Thinking step by step, inspecting 3D grid physics, running tools, and verifying numbers...</span>
+              <span>{sendingStage || 'Thinking step by step, inspecting 3D grid physics, running tools, and verifying numbers...'}</span>
             </div>
           )}
         </div>

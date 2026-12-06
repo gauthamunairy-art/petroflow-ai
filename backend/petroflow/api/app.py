@@ -6,6 +6,7 @@ import asyncio
 import json
 import shutil
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +69,15 @@ UPLOAD_CHUNK = 1024 * 1024  # 1 MiB
 SESSION_COOKIE = "petroflow_session"
 _api_limiter = SlidingWindowRateLimiter(settings.RATE_LIMIT_PER_MINUTE, 60.0)
 _login_limiter = SlidingWindowRateLimiter(settings.LOGIN_RATE_LIMIT_PER_MINUTE, 60.0)
+# In-memory async agent job tracker (eliminates 100s reverse-proxy timeouts on Render without extra LLM calls)
+_agent_jobs: dict[str, dict[str, Any]] = {}
+
+
+def _prune_agent_jobs() -> None:
+    cutoff = time.time() - 1800.0
+    stale = [jid for jid, j in _agent_jobs.items() if float(j.get("created_at", 0.0)) < cutoff]
+    for jid in stale:
+        _agent_jobs.pop(jid, None)
 
 app = FastAPI(title="PetroFlow AI", version=__version__, docs_url="/api/docs", redoc_url=None)
 
@@ -920,6 +930,80 @@ async def copilot_ask(
     )
     store.log_audit(user["email"], "agent_turn", study_id, {"q": req.question[:120], "tools": [s["tool"] for s in res.get("tool_steps", [])]})
     return res
+
+
+@app.post("/api/v1/studies/{study_id}/copilot/start")
+async def copilot_ask_start(
+    study_id: str,
+    req: CopilotReq,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Launch an autonomous agent turn asynchronously so long NVIDIA NIM reasoning never hits 100s proxy timeouts."""
+    study = _require_study(study_id, user)
+    _prune_agent_jobs()
+    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    now = time.time()
+    job: dict[str, Any] = {
+        "job_id": job_id,
+        "study_id": study_id,
+        "status": "RUNNING",
+        "stage": "Thinking deeply with NVIDIA NIM...",
+        "created_at": now,
+        "result": None,
+        "error": None,
+    }
+    _agent_jobs[job_id] = job
+
+    def _on_stage(stage_text: str) -> None:
+        job["stage"] = stage_text
+
+    async def _runner() -> None:
+        try:
+            res = await run_agent_turn(
+                study,
+                req.question,
+                history=req.history or None,
+                persist=True,
+                view_context=req.view_context,
+                enable_web=req.enable_web,
+                progress_cb=_on_stage,
+            )
+            job["result"] = res
+            job["stage"] = "Completed"
+            job["status"] = "COMPLETED"
+            store.log_audit(
+                user["email"],
+                "agent_turn",
+                study_id,
+                {"q": req.question[:120], "tools": [s["tool"] for s in res.get("tool_steps", [])]},
+            )
+        except Exception as exc:
+            job["error"] = f"{type(exc).__name__}: {exc}"
+            job["status"] = "FAILED"
+
+    asyncio.create_task(_runner())
+    return {"job_id": job_id, "status": "RUNNING", "stage": job["stage"]}
+
+
+@app.get("/api/v1/studies/{study_id}/copilot/jobs/{job_id}")
+def copilot_job_status(
+    study_id: str,
+    job_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Lightweight in-memory poll for async agent job status (0 LLM calls, <5ms)."""
+    _require_study(study_id, user)
+    job = _agent_jobs.get(job_id)
+    if not job or job.get("study_id") != study_id:
+        raise HTTPException(status_code=404, detail="Agent job not found or expired")
+    return {
+        "job_id": job["job_id"],
+        "status": job["status"],
+        "stage": job["stage"],
+        "elapsed_s": round(time.time() - float(job["created_at"]), 1),
+        "result": job["result"] if job["status"] == "COMPLETED" else None,
+        "error": job["error"],
+    }
 
 
 @app.get("/api/v1/studies/{study_id}/exports/{kind}")

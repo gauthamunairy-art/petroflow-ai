@@ -667,18 +667,65 @@ export const api = {
         body: JSON.stringify({ trigger }),
       }
     ),
-  askCopilot: (
+  askCopilot: async (
     id: string,
     question: string,
     history: { role: string; content: string }[] = [],
     view_context?: Record<string, any> | null,
-    enable_web = true
-  ) =>
-    reqDirect<CopilotResponse>(`/api/v1/studies/${id}/copilot`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, history, view_context: view_context ?? null, enable_web }),
-    }),
+    enable_web = true,
+    onProgress?: (stage: string, elapsedSec: number) => void
+  ): Promise<CopilotResponse> => {
+    const body = JSON.stringify({ question, history, view_context: view_context ?? null, enable_web });
+    // Launch async agent job (<50ms) and poll every 2s so long NVIDIA NIM thinking never hits Render's 100s proxy timeout.
+    // Polling reads in-memory FastAPI job state only (0 NVIDIA NIM calls).
+    let startRes: { job_id: string; status: string; stage?: string } | null = null;
+    try {
+      startRes = await reqDirect<{ job_id: string; status: string; stage?: string }>(
+        `/api/v1/studies/${id}/copilot/start`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        }
+      );
+    } catch (err) {
+      // Seamless fallback to legacy synchronous endpoint if backend hasn't rolled out /copilot/start yet
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('404') || msg.includes('Not Found')) {
+        return reqDirect<CopilotResponse>(`/api/v1/studies/${id}/copilot`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        });
+      }
+      throw err;
+    }
+
+    const jobId = startRes.job_id;
+    onProgress?.(startRes.stage || 'Thinking deeply with NVIDIA NIM...', 0);
+
+    // Poll up to 6 minutes (180 polls × 2s) — never triggers proxy timeout
+    for (let attempt = 0; attempt < 180; attempt++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const poll = await reqDirect<{
+        job_id: string;
+        status: 'RUNNING' | 'COMPLETED' | 'FAILED';
+        stage: string;
+        elapsed_s: number;
+        result: CopilotResponse | null;
+        error: string | null;
+      }>(`/api/v1/studies/${id}/copilot/jobs/${jobId}`);
+
+      if (poll.status === 'COMPLETED' && poll.result) {
+        return poll.result;
+      }
+      if (poll.status === 'FAILED') {
+        throw new Error(poll.error || 'Agent execution failed');
+      }
+      onProgress?.(poll.stage || 'Thinking deeply with NVIDIA NIM...', poll.elapsed_s ?? (attempt + 1) * 2);
+    }
+    throw new Error('Agent job timed out after 6 minutes');
+  },
   getAIConfig: () => req<AIConfigInfo>('/api/v1/ai/config'),
   updateAIConfig: (payload: { provider: string; base_url: string; model: string; api_key?: string }) =>
     req<AIConfigInfo>('/api/v1/ai/config', {
