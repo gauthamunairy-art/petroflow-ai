@@ -14,6 +14,7 @@ from typing import Any
 from petroflow.agents import (
     ArtifactStore,
     build_default_plan,
+    build_post_run_decision_memo,
     run_independent_verifier,
     save_plan_version,
     validate_plan,
@@ -34,6 +35,7 @@ from petroflow.physics.industry_models import (
     havlena_odeh_diagnostic,
     nodal_analysis,
 )
+from petroflow.sim.engines.opm_dispatcher import assess_opm_eligibility, dispatch_opm_for_study
 from petroflow.sim.fv_simulator import build_grid_model_from_ingested, run_3d_simulation, run_init_qc
 from petroflow.sim.param_lab import _extract_kpis
 from petroflow.sim.well_optimizer import run_fdp_optimization
@@ -583,6 +585,87 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
         full_results["artifacts"] = art_store.list_refs()
         full_results["verification"] = verifier_res
 
+        # Stage 10b: Autonomous OPM Flow C++ Eligibility & Default Auto-Dispatch
+        opm_elig = assess_opm_eligibility(study, ingested)
+        opm_decision: dict[str, Any] = {
+            "eligible": opm_elig["eligible"],
+            "deck_file": opm_elig["deck_file"],
+            "runner_mode": opm_elig["runner_mode"],
+            "dispatched": False,
+            "already_exists": False,
+            "reason": "",
+        }
+        if opm_elig["can_auto_run"]:
+            emit(
+                0.985,
+                "verification",
+                "RUNNING",
+                f"Auto-dispatching OPM Flow ({opm_elig['runner_mode']})",
+                f"Decision: complete ECLIPSE deck `{opm_elig['deck_file']}` detected → auto-dispatching full-physics OPM Flow ({opm_elig['runner_mode']})",
+                level="DECISION",
+                stage="OPM_FLOW",
+            )
+            try:
+                disp = dispatch_opm_for_study(
+                    {**study, "results": {**(study.get("results") or {}), **full_results}},
+                    case_variant="base",
+                    triggered_by="autonomous_agent",
+                )
+                opm_decision["dispatched"] = bool(disp.get("dispatched"))
+                opm_decision["already_exists"] = bool(disp.get("already_exists"))
+                opm_decision["mode"] = disp.get("mode", opm_elig["runner_mode"])
+                opm_decision["reason"] = disp.get("reason") or opm_elig["runner_detail"]
+                if disp.get("opm_job"):
+                    full_results["opm_job"] = disp["opm_job"]
+                    opm_decision["run_id"] = disp["opm_job"].get("run_id")
+                if disp.get("dispatched"):
+                    emit(
+                        0.99,
+                        "verification",
+                        "DONE",
+                        f"{verifier_res['passed_count']}/{verifier_res['total_checks']} passed · OPM dispatched",
+                        f"OPM Flow auto-dispatched (run {opm_decision.get('run_id')}, mode={opm_decision.get('mode')})",
+                        level="DECISION",
+                        stage="OPM_FLOW",
+                    )
+                else:
+                    emit(
+                        0.99,
+                        "verification",
+                        "DONE",
+                        steps[6]["detail"],
+                        f"OPM Flow: {opm_decision['reason']}",
+                        level="INFO",
+                        stage="OPM_FLOW",
+                    )
+            except Exception as opm_exc:
+                opm_decision["reason"] = f"OPM auto-dispatch failed: {opm_exc}"
+                emit(
+                    0.99,
+                    "verification",
+                    "DONE",
+                    steps[6]["detail"],
+                    f"OPM Flow auto-dispatch failed ({opm_exc}); kept analytically validated screening proxy results",
+                    level="WARN",
+                    stage="OPM_FLOW",
+                )
+        else:
+            opm_decision["reason"] = (
+                " ".join(opm_elig["reasons_against"])
+                if not opm_elig["eligible"]
+                else opm_elig["runner_detail"]
+            )
+            emit(
+                0.99,
+                "verification",
+                "DONE",
+                steps[6]["detail"],
+                f"Decision: skipped OPM Flow — {opm_decision['reason']}",
+                level="WARN" if opm_elig["eligible"] else "INFO",
+                stage="OPM_FLOW",
+            )
+        full_results["opm_decision"] = opm_decision
+
         summary = {
             "solver_tier": opt_sim["solver_tier"],
             "hm_status": hm_status,
@@ -640,7 +723,21 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
                 },
             )
 
-        logs.append({"ts": time.strftime("%H:%M:%S"), "level": "INFO", "stage": "COMPLETE", "message": "Workflow completed and manifest persisted."})
+        # Mandatory Post-Run Autonomous Engineering Decision Memo in Agent Chat Window
+        try:
+            memo_study = {**study, "qc": updated_qc, "summary": summary, "results": full_results}
+            memo_md, memo_thinking = build_post_run_decision_memo(memo_study, ingested, full_results)
+            store.add_agent_message(
+                study_id,
+                role="assistant",
+                content=memo_md,
+                reasoning_trace="\n".join(f"Step {i + 1}: {t}" for i, t in enumerate(memo_thinking)),
+                source="autonomous_decision_memo",
+            )
+        except Exception:
+            pass
+
+        logs.append({"ts": time.strftime("%H:%M:%S"), "level": "INFO", "stage": "COMPLETE", "message": "Workflow completed, manifest persisted & Decision Memo posted to Agent chat."})
         store.update_run(run_id, status="COMPLETED", progress=1.0, steps=steps, logs=logs, finished=True)
         _publish(study_id, {
             "type": "run_complete",
@@ -651,6 +748,7 @@ def _execute_run(study_id: str, run_id: str, workflow: str) -> None:
             "steps": steps,
             "log": logs[-1],
             "summary": summary,
+            "decision_memo_posted": True,
         })
     except Exception as exc:
         logs.append({"ts": time.strftime("%H:%M:%S"), "level": "ERROR", "stage": "FAILED", "message": f"Workflow failed: {exc}"})

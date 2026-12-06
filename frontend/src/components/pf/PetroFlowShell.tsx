@@ -136,7 +136,7 @@ export function PetroFlowShell({
             actions_url: res.opm_job.actions_url,
             error: res.opm_job.error,
           });
-          if (res.opm_job.status === 'COMPLETED' || res.solver_tier === 'opm_flow_verified') {
+          if (res.opm_job.status === 'COMPLETED' || res.opm_job.status === 'FAILED' || res.solver_tier === 'opm_flow_verified') {
             await selectStudy(activeStudyId);
           }
         }
@@ -438,15 +438,6 @@ export function PetroFlowShell({
               </a>
             )}
 
-            {opmErr && (
-              <span
-                className="inline-block truncate max-w-[320px] font-mono text-[10px] text-amber-300"
-                title={opmErr}
-              >
-                {opmErr}
-              </span>
-            )}
-
             {activeStudy.results?.init_qc && (
               <span
                 className="inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] shrink-0"
@@ -491,6 +482,20 @@ export function PetroFlowShell({
               ⚠ {activeStudy.results?.proxy_applicability?.reasons?.[0]}
             </span>
           )}
+        </div>
+      )}
+
+      {/* Full Non-Truncated OPM Dispatch Error / Setup Guidance Banner */}
+      {opmErr && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-[11px] text-amber-200 shrink-0">
+          <span className="leading-snug">{opmErr}</span>
+          <button
+            type="button"
+            onClick={() => setOpmErr(null)}
+            className="text-[11px] text-slate hover:text-ink shrink-0"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 

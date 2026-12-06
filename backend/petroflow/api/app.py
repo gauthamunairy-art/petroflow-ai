@@ -24,7 +24,8 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from petroflow import __version__
-from petroflow.agents import diagnose_opm_run
+from petroflow.agents import build_post_opm_completion_memo, diagnose_opm_run
+from petroflow.sim.engines.opm_dispatcher import assess_opm_eligibility, dispatch_opm_for_study, infer_bundled_case_path, opm_hmac
 from petroflow.ai.agent_brain import (
     NVIDIA_RECOMMENDED_MODELS,
     get_llm_runtime_config,
@@ -415,20 +416,11 @@ def run_study_history_match(
 # Free GitHub Actions OPM Flow Runner Integration (Dispatch, Deck Stream & Callback)
 # ---------------------------------------------------------------------------
 def _opm_hmac(purpose: str, study_id: str, run_id: str) -> str:
-    msg = f"{purpose}:{study_id}:{run_id}".encode("utf-8")
-    return hmac.new(settings.opm_signing_key, msg, hashlib.sha256).hexdigest()
+    return opm_hmac(purpose, study_id, run_id)
 
 
 def _infer_bundled_case_path(study: dict[str, Any]) -> str:
-    """Fallback repo dataset path when dispatching from a non-public local server."""
-    names = " ".join(f.get("rel_path", "") for f in (study.get("files") or [])).upper()
-    if "SPE1CASE1" in names:
-        return "datasets/opm/spe1/SPE1CASE1.DATA"
-    if "SPE9" in names:
-        return "datasets/opm/spe9/SPE9_CP.DATA"
-    if "NORNE_ATW2013" in names:
-        return "datasets/opm/norne/NORNE_ATW2013.DATA"
-    return ""
+    return infer_bundled_case_path(study)
 
 
 @app.post("/api/v1/studies/{study_id}/opm-run")
@@ -438,89 +430,54 @@ def dispatch_opm_github_run(
     case_variant: str = "base",
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Dispatch full-physics OPM Flow on the Free GitHub Actions Ubuntu 24.04 runner.
+    """Dispatch full-physics OPM Flow via local native/Docker or Free GitHub Actions runner.
 
     Supports case_variant='base' (original deck) or 'recommended' (injects typed SchedulePatch include).
     """
     study = _require_study(study_id, user)
     if case_variant not in ("base", "recommended"):
         raise HTTPException(status_code=400, detail="case_variant must be 'base' or 'recommended'")
-    if study.get("data_kind") not in ("eclipse_deck", "hybrid_deck_and_production"):
-        raise HTTPException(
-            status_code=400,
-            detail="OPM Flow requires an ECLIPSE .DATA deck (e.g. SPE1, SPE9, Egg Model, Norne, or an uploaded .DATA/.zip bundle).",
-        )
-    if not (study.get("qc") or {}).get("is_complete"):
-        raise HTTPException(status_code=400, detail="Study has missing INCLUDE files or QC errors; resolve QC before running OPM Flow.")
 
-    eng = GithubActionsEngine()
-    if not eng.is_available():
-        raise HTTPException(
-            status_code=503,
-            detail="GitHub Actions OPM runner not configured yet. Add GH_DISPATCH_TOKEN (GitHub PAT with Actions read/write) in Render Environment Variables.",
-        )
-
-    run_id = f"opm_{uuid.uuid4().hex[:10]}"
     public_base = (settings.PUBLIC_API_BASE_URL or str(request.base_url)).rstrip("/")
-    is_public = not any(h in public_base for h in ("localhost", "127.0.0.1"))
-
-    deck_token = _opm_hmac("deck", study_id, run_id)
-    cb_token = _opm_hmac("callback", study_id, run_id)
-    deck_url = f"{public_base}/api/v1/opm/deck/{study_id}?run_id={run_id}&token={deck_token}" if is_public else ""
-    callback_url = f"{public_base}/api/v1/opm/callback" if is_public else ""
-    case_path = _infer_bundled_case_path(study)
-
-    if not deck_url and not case_path:
-        raise HTTPException(
-            status_code=400,
-            detail="Set PUBLIC_API_BASE_URL (e.g. https://petroflow-ai-api.onrender.com) so GitHub Actions can download custom study decks.",
-        )
-
-    overrides_b64 = ""
-    if case_variant == "recommended":
-        inc_txt = generate_schedule_patch(study)
-        overrides_b64 = base64.b64encode(inc_txt.encode("utf-8")).decode("ascii")
-
     try:
-        disp = eng.dispatch(
-            study_id=study_id,
-            run_id=run_id,
+        res = dispatch_opm_for_study(
+            study,
             case_variant=case_variant,
-            case_path=case_path,
-            deck_url=deck_url,
-            overrides_inc_b64=overrides_b64,
-            callback_url=callback_url,
-            callback_token=cb_token if callback_url else "",
+            public_base_override=public_base,
+            triggered_by=user["email"],
+            force=True,
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"GitHub Actions dispatch failed: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"OPM Flow dispatch failed: {exc}") from exc
 
-    opm_job = {
-        "run_id": run_id,
-        "case_variant": case_variant,
-        "status": "DISPATCHED",
-        "repo": eng.repo,
-        "actions_url": disp["actions_url"],
-        "dispatched_at": time.time(),
-    }
-    results = dict(study.get("results") or {})
-    results["opm_job"] = opm_job
-    store.update_study(study_id, results=results)
-    store.log_audit(user["email"], "dispatch_opm_github", study_id, {"run_id": run_id, "variant": case_variant, "repo": eng.repo})
+    if not res.get("dispatched"):
+        if res.get("not_configured"):
+            raise HTTPException(status_code=503, detail=res.get("reason") or "OPM runner not configured.")
+        raise HTTPException(status_code=400, detail=res.get("reason") or "Study is not eligible for OPM Flow.")
+
+    opm_job = res["opm_job"]
+    store.log_audit(user["email"], "dispatch_opm_github", study_id, {"run_id": opm_job["run_id"], "variant": case_variant, "mode": res.get("mode")})
     return {"opm_job": opm_job}
 
 
 @app.get("/api/v1/studies/{study_id}/opm-status")
 def get_opm_github_status(
     study_id: str,
+    request: Request,
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Return live OPM Flow GitHub Actions status and link for the study."""
+    """Return live OPM Flow runner status, eligibility explanation, and link for the study."""
     study = _require_study(study_id, user)
     results = dict(study.get("results") or {})
     opm_job = dict(results.get("opm_job") or {})
+    public_base = (settings.PUBLIC_API_BASE_URL or str(request.base_url)).rstrip("/")
+    elig = assess_opm_eligibility(study, public_base_override=public_base)
     if not opm_job:
-        return {"opm_job": None, "opm_configured": GithubActionsEngine().is_available()}
+        return {
+            "opm_job": None,
+            "opm_configured": elig["runner_mode"] != "none",
+            "opm_eligibility": elig,
+        }
 
     if opm_job.get("status") in ("DISPATCHED", "QUEUED", "IN_PROGRESS"):
         eng = GithubActionsEngine()
@@ -541,7 +498,8 @@ def get_opm_github_status(
     return {
         "opm_job": opm_job,
         "solver_tier": study.get("solver_tier"),
-        "opm_configured": GithubActionsEngine().is_available(),
+        "opm_configured": elig["runner_mode"] != "none",
+        "opm_eligibility": elig,
     }
 
 
@@ -611,6 +569,25 @@ async def receive_opm_callback(request: Request) -> dict[str, Any]:
         results["opm_job"] = opm_job
         results["opm_flow"] = payload
         store.update_study(study_id, results=results)
+        try:
+            memo_md, memo_th = build_post_opm_completion_memo(
+                study,
+                case_variant=case_variant,
+                converged=False,
+                opm_metrics={},
+                tier_agreement=None,
+                doctor_report=doctor.model_dump(),
+                actions_url=str(opm_job.get("actions_url") or ""),
+            )
+            store.add_agent_message(
+                study_id,
+                role="assistant",
+                content=memo_md,
+                reasoning_trace="\n".join(f"Step {i + 1}: {t}" for i, t in enumerate(memo_th)),
+                source="autonomous_opm_memo",
+            )
+        except Exception:
+            pass
         return {"status": "recorded_failure", "study_id": study_id, "doctor_class": doctor.failure_class}
 
     ts = payload["timeseries"]
@@ -744,6 +721,26 @@ async def receive_opm_callback(request: Request) -> dict[str, Any]:
         summary=summary,
         results=results,
     )
+    try:
+        ta = results.get("tier_agreement_recommended") if case_variant == "recommended" else results.get("tier_agreement_base")
+        memo_md, memo_th = build_post_opm_completion_memo(
+            study,
+            case_variant=case_variant,
+            converged=True,
+            opm_metrics=opm_metrics,
+            tier_agreement=ta,
+            doctor_report=doctor.model_dump(),
+            actions_url=str(opm_job.get("actions_url") or ""),
+        )
+        store.add_agent_message(
+            study_id,
+            role="assistant",
+            content=memo_md,
+            reasoning_trace="\n".join(f"Step {i + 1}: {t}" for i, t in enumerate(memo_th)),
+            source="autonomous_opm_memo",
+        )
+    except Exception:
+        pass
     store.log_audit("github-actions-opm", "opm_callback_verified", study_id, {"run_id": run_id, "variant": case_variant, "npv_mmusd": opm_econ["npv_mmusd"]})
     return {
         "status": "verified",

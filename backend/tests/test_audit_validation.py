@@ -505,3 +505,74 @@ def test_phase1_to_6_overrides_cache_sensitivity_surrogate_and_agents():
         },
     })
     assert bad_ver["veto_triggered"] is True and bad_ver["all_passed"] is False
+
+
+def test_autonomous_opm_eligibility_and_default_decision_memo():
+    """Verify OPM eligibility assessment and default post-run Agent Decision Memo generation."""
+    from petroflow.agents.decision_memo import build_post_opm_completion_memo, build_post_run_decision_memo
+    from petroflow.sim.engines.opm_dispatcher import assess_opm_eligibility
+
+    deck_study = {
+        "id": "st_opm_elig",
+        "name": "SPE1 Deck Test",
+        "data_kind": "eclipse_deck",
+        "files": [{"rel_path": "SPE1CASE1.DATA"}],
+        "qc": {
+            "is_complete": True,
+            "missing_files": [],
+            "detected": {"deck_file": "SPE1CASE1.DATA", "grid_dims": [10, 10, 3]},
+            "sections": {"RUNSPEC": True, "GRID": True, "PROPS": True, "SCHEDULE": True},
+        },
+    }
+    elig_yes = assess_opm_eligibility(deck_study)
+    assert elig_yes["eligible"] is True
+    assert elig_yes["deck_file"] == "SPE1CASE1.DATA"
+
+    tab_study = {
+        "id": "st_tab_only",
+        "name": "Volve Production Only",
+        "data_kind": "production_tabular",
+        "files": [{"rel_path": "volve.xlsx"}],
+        "qc": {"is_complete": True, "missing_files": [], "detected": {"production_rows": 1200, "production_wells": 5}},
+    }
+    elig_no = assess_opm_eligibility(tab_study)
+    assert elig_no["eligible"] is False
+    assert any(".DATA" in r for r in elig_no["reasons_against"])
+
+    md, steps = build_post_run_decision_memo(
+        deck_study,
+        {},
+        {
+            "init_qc": {"passed": True, "foip_diff_pct": 0.4},
+            "sensitivity": {"n_samples": 8, "summary": "Top drivers: Permeability (68%)"},
+            "history_match": {"has_observed_history": False, "status": "NO_HISTORY_DATA"},
+            "simulation": {"grid_meta": {"nx": 10, "ny": 10, "nz": 3}, "metrics": {"recovery_factor": 0.16}, "relperm_source": "swof_table"},
+            "optimization": {
+                "recommended_wells": [],
+                "economics": {"npv_mmusd": 120.5},
+                "benchmark_audit": {"uplift_vs_base_mmusd": 0.0},
+                "uncertainty": {"npv_p90_mmusd": 90.0, "npv_p50_mmusd": 120.0, "npv_p10_mmusd": 150.0},
+                "surrogate_audit": {"status": "PASSED", "cv_r2": 0.94, "surrogate_trials": 240},
+            },
+            "opm_decision": {"eligible": True, "deck_file": "SPE1CASE1.DATA", "dispatched": True, "mode": "github_actions", "run_id": "opm_abc"},
+            "opm_job": {"run_id": "opm_abc", "actions_url": "https://github.com/test/actions"},
+            "verification": {"passed_count": 7, "total_checks": 7, "all_passed": True, "checks": []},
+        },
+    )
+    assert "What I Did & Why" in md
+    assert "What I Intentionally Did NOT Do & Why" in md
+    assert "Auto-Dispatched Full-Physics OPM Flow" in md
+    assert "Did NOT run ES-MDA History Matching" in md
+    assert len(steps) >= 4
+
+    opm_md, opm_steps = build_post_opm_completion_memo(
+        deck_study,
+        case_variant="base",
+        converged=True,
+        opm_metrics={"recovery_factor": 0.1613, "ooip_sm3": 45249478.0, "peak_oil_rate_sm3d": 3179.7},
+        tier_agreement={"proxy_rf": 0.145, "opm_rf": 0.1613, "delta_rf_pct": 1.63},
+        doctor_report={"failure_class": "none"},
+    )
+    assert "OPM Flow Full-Physics Verified" in opm_md
+    assert "16.13%" in opm_md
+    assert len(opm_steps) >= 2

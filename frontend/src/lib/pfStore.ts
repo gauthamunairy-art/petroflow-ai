@@ -472,7 +472,21 @@ export const usePFStore = create<PFState>((set, get) => ({
         liveRunProgress: finalStatus === 'COMPLETED' ? 1 : get().liveRunProgress,
       });
       if (get().activeStudyId === studyId) {
-        get().refreshActiveStudy(studyId).then(() => get().loadLiveStudies());
+        get()
+          .refreshActiveStudy(studyId)
+          .then(() => get().loadLiveStudies())
+          .then(async () => {
+            // Pull the freshly persisted post-run Autonomous Decision Memo into the Agent chat window
+            try {
+              const msgRes = await api.getAgentMessages(studyId);
+              const msgs = (msgRes.messages || []).map(persistedToUiMessage);
+              if (get().activeStudyId === studyId && msgs.length > 0) {
+                set({ messages: msgs });
+              }
+            } catch {
+              // ignore transient message reload failure
+            }
+          });
       }
     };
 
