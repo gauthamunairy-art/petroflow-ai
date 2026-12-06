@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { ArrowRight, Play, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Play, ShieldCheck, CheckCircle2, AlertTriangle, RotateCcw } from 'lucide-react';
 import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
 import { AIExplainer } from '@/components/pf/AIExplainer';
 import { usePFStore } from '@/lib/pfStore';
@@ -29,12 +29,22 @@ export function AgentPlanScreen() {
   const setAiSettingsOpen = usePFStore((s) => s.setAiSettingsOpen);
 
   const latestRun = activeRuns[0];
+  const supervisor = (activeStudy?.results as Record<string, any> | undefined)?.supervisor;
+  const supBudget = supervisor?.budget;
+  const supGates: any[] = supervisor?.gate_decisions || [];
+  const supRecoveries: any[] = supervisor?.recovery_actions || [];
+  const budgetPct = supBudget?.max_sim_runs
+    ? Math.min(100, Math.round((Number(supBudget.used_sim_runs || 0) / Number(supBudget.max_sim_runs)) * 100))
+    : 0;
+
   const steps = latestRun?.steps || [
-    { id: 's1', label: 'Ingest & QC Audit', stage: 1, status: activeStudy?.qc?.is_complete ? 'DONE' : 'PENDING', duration_s: 0.4, detail: `${activeStudy?.files?.length ?? 0} files` },
-    { id: 's2', label: 'PVT & Subsurface Physics', stage: 2, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 0.8, detail: 'Standing / BL / CRM' },
-    { id: 's3', label: '3D TPFA-IMPES Solver', stage: 3, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 2.1, detail: `${activeStudy?.summary?.active_cells ?? 0} cells` },
-    { id: 's4', label: 'Infill Optimization', stage: 4, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 1.5, detail: 'Sweet-spot ranking' },
-    { id: 's5', label: 'SPE-PRMS 500x MC', stage: 5, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 1.2, detail: 'P90 / P50 / P10' },
+    { id: 'intake_qc', label: 'Data Intake & QC', stage: 0, status: activeStudy?.qc?.is_complete ? 'DONE' : 'PENDING', duration_s: 0.1, detail: `${activeStudy?.files?.length ?? 0} files` },
+    { id: 'subsurface_physics', label: 'Init QC & Subsurface Physics', stage: 1, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 0.4, detail: 't=0 FOIP / BL / CRM' },
+    { id: 'history_match', label: 'ES-MDA History Match & Gates', stage: 2, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 1.5, detail: `HM ${activeStudy?.summary?.hm_status || 'PENDING'}` },
+    { id: 'reservoir_sim', label: 'Base Forecast (NFA)', stage: 3, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 1.1, detail: `${activeStudy?.summary?.active_cells ?? 0} cells` },
+    { id: 'well_optimization', label: 'FDP Optimize & Fair Benchmark', stage: 4, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 2.0, detail: 'Equal-budget LHS vs Rand' },
+    { id: 'econ_uncertainty', label: 'Re-Simulated Uncertainty', stage: 5, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 1.2, detail: 'P90 / P50 / P10' },
+    { id: 'verification', label: 'Mass Balance & Guardrails', stage: 6, status: activeStudy?.status === 'COMPLETED' ? 'DONE' : 'PENDING', duration_s: 0.1, detail: '6 independent checks' },
   ];
 
   const traceEntries = messages
@@ -111,6 +121,95 @@ export function AgentPlanScreen() {
             })}
           </div>
         </div>
+
+        {/* Phase 7 Autonomous Supervisor, Hard Budget Ledger & Recovery Playbook */}
+        {supervisor && (
+          <div className="pf-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-[13px] font-semibold text-ink">
+                  Phase 7 Autonomous Supervisor State Machine
+                </h2>
+                <span className="rounded-full bg-raised border border-line px-2.5 py-0.5 font-mono text-[10px] font-semibold text-flow-soft">
+                  Autonomy {supervisor.autonomy_level || 'L2'}
+                </span>
+                <span className="rounded-full bg-raised border border-line px-2.5 py-0.5 font-mono text-[10px] text-slate">
+                  Stage: {supervisor.current_stage}
+                </span>
+              </div>
+              {supBudget && (
+                <div className="flex items-center gap-3 font-mono text-[11px] text-slate">
+                  <span>
+                    Sim Budget: <strong className="text-ink">{supBudget.used_sim_runs} / {supBudget.max_sim_runs}</strong> ({budgetPct}%)
+                  </span>
+                  <span>
+                    Elapsed: <strong className="text-ink">{supBudget.elapsed_s}s</strong> / {supBudget.max_wall_s}s
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {supBudget && (
+              <div className="h-1.5 w-full rounded-full bg-raised overflow-hidden">
+                <div
+                  className={`h-full ${supBudget.budget_limited ? 'bg-amber-400' : 'bg-flow'}`}
+                  style={{ width: `${budgetPct}%` }}
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {/* Engineering Gate Decisions */}
+              <div className="rounded-[10px] border border-line bg-basin/60 p-3 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate">
+                  Engineering Gate Decisions ({supGates.length})
+                </div>
+                {supGates.length === 0 ? (
+                  <div className="text-xs text-slate">Run full pipeline to inspect deterministic gate checks.</div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {supGates.map((g, i) => (
+                      <div key={i} className="flex items-start justify-between gap-2 text-[11.5px]">
+                        <div className="flex items-start gap-1.5 min-w-0">
+                          {g.passed ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                          )}
+                          <span className="font-mono font-semibold text-ink shrink-0">{g.gate}</span>
+                          <span className="text-slate truncate">{g.detail}</span>
+                        </div>
+                        <span className="font-mono text-[10px] text-flow-soft shrink-0">{g.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Automatic Recovery Playbook Log */}
+              <div className="rounded-[10px] border border-line bg-basin/60 p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate">
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Recovery Playbook Actions ({supRecoveries.length})</span>
+                </div>
+                {supRecoveries.length === 0 ? (
+                  <div className="text-xs text-flow-soft">
+                    No recovery retries required — all automated gates satisfied within initial prior &amp; budget.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {supRecoveries.map((r, i) => (
+                      <div key={i} className="rounded-[8px] border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-[11px]">
+                        <div className="font-mono font-semibold text-amber-300">{r.rule}</div>
+                        <div className="text-ink mt-0.5">{r.outcome}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Bottom 2-column Grid: Live Tool Registry + Live Thinking Trace */}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">

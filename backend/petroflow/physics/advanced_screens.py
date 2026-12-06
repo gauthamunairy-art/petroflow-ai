@@ -81,22 +81,22 @@ def compute_well_log_correlation(
 
     if las_files:
         try:
-            import lasio  # type: ignore
+            from petroflow.ingest.tabular_parser import read_las_fast
 
             for lf in las_files[:8]:
                 try:
-                    las = lasio.read(str(lf), ignore_header_errors=True)
-                    depth = np.asarray(las.index, dtype=float)
+                    parsed = read_las_fast(lf)
+                    curves: list[str] = parsed["curves"]
+                    curve_units: list[str] = parsed["curve_units"]
+                    mat: np.ndarray = parsed["data"]
+                    if mat.ndim != 2 or mat.shape[0] < 15 or mat.shape[1] < 1:
+                        continue
+                    depth = mat[:, 0]
                     valid = np.isfinite(depth)
                     depth = depth[valid]
                     if len(depth) < 15:
                         continue
-                    # Detect depth unit (m vs ft)
-                    idx_unit = ""
-                    try:
-                        idx_unit = str(las.curves[0].unit or "").lower()
-                    except Exception:
-                        idx_unit = ""
+                    idx_unit = str(curve_units[0] if curve_units else "").lower()
                     is_meters = "m" in idx_unit and "ft" not in idx_unit
                     if unit_system == "FIELD" and is_meters:
                         md = depth * M_TO_FT
@@ -105,10 +105,17 @@ def compute_well_log_correlation(
                     else:
                         md = depth
 
-                    gr = _pick_las_curve(las, ("GR", "GR_EDTC", "SGR", "CGR", "GAMMA"))
-                    res = _pick_las_curve(las, ("RDEP", "RT", "ILD", "RESD", "RD", "LLD", "AT90", "RMED"))
-                    nphi = _pick_las_curve(las, ("NPHI", "NEU", "TNPH", "CNL", "PHIN"))
-                    rhob = _pick_las_curve(las, ("RHOB", "DEN", "RHOZ", "ZDEN", "BDEN"))
+                    def _pick_col(candidates: tuple[str, ...]) -> np.ndarray | None:
+                        for c in candidates:
+                            for idx_c, mn in enumerate(curves):
+                                if mn.upper() == c or mn.upper().startswith(c):
+                                    return mat[:, idx_c]
+                        return None
+
+                    gr = _pick_col(("GR", "GR_EDTC", "SGR", "CGR", "GAMMA"))
+                    res = _pick_col(("RDEP", "RT", "ILD", "RESD", "RD", "LLD", "AT90", "RMED"))
+                    nphi = _pick_col(("NPHI", "NEU", "TNPH", "CNL", "PHIN"))
+                    rhob = _pick_col(("RHOB", "DEN", "RHOZ", "ZDEN", "BDEN"))
 
                     n = min(320, len(md))
                     md_s = _downsample(md, n)
@@ -117,7 +124,6 @@ def compute_well_log_correlation(
                     nphi_s = _downsample(nphi[valid], n) if nphi is not None else np.full(n, 0.22)
                     rhob_s = _downsample(rhob[valid], n) if rhob is not None else np.full(n, 2.35)
 
-                    # Replace NaNs with nearest finite median
                     def clean(a: np.ndarray, lo: float, hi: float, default: float) -> np.ndarray:
                         fin = a[np.isfinite(a)]
                         fill = float(np.median(fin)) if len(fin) else default
@@ -126,13 +132,11 @@ def compute_well_log_correlation(
 
                     gr_s = clean(gr_s, 0.0, 180.0, 55.0)
                     res_s = clean(res_s, 0.2, 2000.0, 12.0)
-                    # Convert NPHI from % to frac if > 1.2
                     if np.nanmedian(nphi_s) > 1.2:
                         nphi_s = nphi_s / 100.0
                     nphi_s = clean(nphi_s, -0.05, 0.60, 0.22)
                     rhob_s = clean(rhob_s, 1.85, 2.95, 2.35)
 
-                    # Identify pay / perforation intervals: clean sand (GR < 68) & hydrocarbon resistivity (RDEP > 8)
                     is_pay = (gr_s < 68.0) & (res_s > 8.0)
                     perfs: list[dict[str, float]] = []
                     start_idx: int | None = None
@@ -147,13 +151,7 @@ def compute_well_log_correlation(
                         perfs.append({"top_md": round(float(md_s[start_idx]), 1), "bottom_md": round(float(md_s[-1]), 1)})
                     perfs = perfs[:6]
 
-                    well_name = lf.stem
-                    try:
-                        wn = str(las.well.WELL.value or "").strip()
-                        if wn:
-                            well_name = wn
-                    except Exception:
-                        pass
+                    well_name = str(parsed.get("well_name") or lf.stem).strip() or lf.stem
 
                     wells_logs.append({
                         "well_name": well_name,

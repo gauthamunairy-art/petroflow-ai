@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import shutil
 import threading
@@ -41,7 +42,11 @@ from petroflow.core.security import (
     verify_session_token,
 )
 from petroflow.core.store import store
+from petroflow.hm.esmda import run_history_match
 from petroflow.ingest.audit import audit_study_workspace
+from petroflow.sim.engines import get_active_engine
+from petroflow.sim.fv_simulator import build_grid_model_from_ingested
+from petroflow.sim.validation import run_analytical_validation_suite
 from petroflow.physics.advanced_screens import (
     compute_interactive_nodal,
     compute_multi_scenario_fdp,
@@ -136,14 +141,18 @@ def _auto_seed_initial_study() -> None:
     if not admin:
         return
 
+    # Seed fastest, smallest datasets first so all 6 appear in SQLite within seconds even on 0.1 vCPU
     seed_order = [
-        "volve_excel",
         "opm_spe1",
-        "opm_spe9",
         "egg_model",
         "draugen_north_sea",
+        "opm_spe9",
         "opm_norne",
+        "volve_excel",
     ]
+    # On memory-constrained production free tier (512 MB RAM / 0.1 vCPU), seed all 6 datasets as READY
+    # immediately and auto-run only the two fast, low-RAM flagships (SPE1 + Egg) so startup NEVER hits OOM!
+    auto_run_ids = {"opm_spe1", "egg_model"} if settings.is_production else set(seed_order)
     for ds_id in seed_order:
         ds = catalog.get(ds_id)
         if not ds or not ds.get("available"):
@@ -167,10 +176,12 @@ def _auto_seed_initial_study() -> None:
                 status=audit["status"],
                 unit_system=audit["qc"]["unit_system"],
             )
-            if audit["qc"]["is_complete"]:
+            if audit["qc"]["is_complete"] and ds_id in auto_run_ids:
                 launch_workflow(study["id"], "full_fdp")
         except Exception:
             continue
+        finally:
+            gc.collect()
 
 
 @app.on_event("startup")
@@ -303,12 +314,31 @@ class AutostartReq(BaseModel):
     trigger: str = Field(default="open", max_length=40)
 
 
+class HistoryMatchReq(BaseModel):
+    n_ensemble: int = Field(default=14, ge=6, le=40)
+    n_assim: int = Field(default=4, ge=2, le=8)
+    seed: int = Field(default=42, ge=0, le=999999)
+
+
+def _current_rss_mb() -> float | None:
+    try:
+        import resource  # Linux/macOS
+        ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # Linux reports KB, macOS reports bytes
+        return round(ru / 1024.0, 1) if ru < 10_000_000 else round(ru / (1024.0 * 1024.0), 1)
+    except Exception:
+        return None
+
+
+_validation_cache: dict[str, Any] | None = None
+
+
 # ---------------------------------------------------------------------------
-# Health & System Telemetry
+# Health, Validation & System Telemetry
 # ---------------------------------------------------------------------------
 @app.get("/healthz")
-def healthz() -> dict[str, str]:
-    return {"status": "ok", "version": __version__}
+def healthz() -> dict[str, Any]:
+    return {"status": "ok", "version": __version__, "rss_mb": _current_rss_mb()}
 
 
 @app.get("/readyz")
@@ -318,8 +348,10 @@ def system_health() -> dict[str, Any]:
         "status": "ready",
         "version": __version__,
         "env": settings.ENV,
+        "rss_mb": _current_rss_mb(),
         "opm_flow_available": opm_flow_available(),
         "builtin_3d_fv_available": True,
+        "engines": get_active_engine(),
         "workers": settings.worker_count,
         "nim": nim_quota_status(),
         "limits": {
@@ -328,6 +360,48 @@ def system_health() -> dict[str, Any]:
         },
         "studies_count": len(store.list_studies()),
     }
+
+
+@app.get("/api/v1/validation")
+def get_validation_suite(refresh: bool = False) -> dict[str, Any]:
+    """Run or return cached Phase 1 analytical validation benchmarks."""
+    global _validation_cache
+    if refresh or _validation_cache is None:
+        _validation_cache = run_analytical_validation_suite()
+    return {"validation": _validation_cache}
+
+
+@app.post("/api/v1/studies/{study_id}/history-match")
+def run_study_history_match(
+    study_id: str,
+    req: HistoryMatchReq,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Run on-demand ES-MDA Ensemble History Matching on the study's production history."""
+    study = _require_study(study_id, user)
+    study_dir = settings.studies_dir / study_id
+    ingested_path = study_dir / "ingested.json"
+    if not ingested_path.exists():
+        raise HTTPException(status_code=400, detail="Study data not ingested yet")
+    ingested = json.loads(ingested_path.read_text(encoding="utf-8"))
+    assumptions_map = {a["key"]: float(a["value"]) for a in (study.get("assumptions") or [])}
+    grid = build_grid_model_from_ingested(ingested, assumptions_map)
+    prod = ingested.get("production")
+    hm = run_history_match(
+        grid=grid,
+        assumptions=assumptions_map,
+        production_history=prod["field_monthly"] if prod else None,
+        n_ensemble=req.n_ensemble,
+        n_assim=req.n_assim,
+        seed=req.seed,
+    )
+    results = dict(study.get("results") or {})
+    results["history_match"] = hm
+    summary = dict(study.get("summary") or {})
+    summary["hm_status"] = hm["status"]
+    store.update_study(study_id, results=results, summary=summary)
+    store.log_audit(user["email"], "run_history_match", study_id, {"status": hm["status"], "n_ensemble": req.n_ensemble})
+    return {"history_match": hm}
 
 
 # ---------------------------------------------------------------------------
@@ -622,7 +696,7 @@ async def upload_study_files(
 
         if ext == ".zip":
             try:
-                extracted = safe_extract_zip(dest, files_dir)
+                extracted = await asyncio.to_thread(safe_extract_zip, dest, files_dir)
                 dest.unlink(missing_ok=True)
                 for ex_path in extracted:
                     rel = str(ex_path.relative_to(files_dir)).replace("\\", "/")
@@ -634,12 +708,20 @@ async def upload_study_files(
             except PetroFlowError as exc:
                 dest.unlink(missing_ok=True)
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                dest.unlink(missing_ok=True)
+                raise HTTPException(status_code=400, detail=f"Invalid or unreadable ZIP archive: {exc}") from exc
         else:
             uploaded_meta.append(
                 store.add_file(study_id, safe_name, dest, ext.lstrip("."), total, sha256_file(dest))
             )
 
-    audit = audit_study_workspace(study_dir, existing_assumptions=study.get("assumptions") or None)
+    try:
+        audit = await asyncio.to_thread(
+            audit_study_workspace, study_dir, study.get("assumptions") or None
+        )
+    finally:
+        gc.collect()
     updated = store.update_study(
         study_id,
         qc=audit["qc"],

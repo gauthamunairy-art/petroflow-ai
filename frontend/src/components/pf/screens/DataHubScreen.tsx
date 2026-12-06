@@ -100,9 +100,15 @@ export function DataHubScreen() {
   };
 
   const qc = activeStudy?.qc;
+  const qcAny = qc as Record<string, any> | undefined;
   const files = activeStudy?.files || [];
   const missingFiles = qc?.missing_files || [];
   const issues = qc?.issues || [];
+  const kwAudit = (activeStudy?.results as Record<string, any> | undefined)?.keyword_audit;
+  const keywordsFound: string[] = kwAudit?.keywords_found || qcAny?.keywords_found || [];
+  const unsupportedKeywords: { keyword: string; reason: string }[] =
+    kwAudit?.unsupported_keywords || qcAny?.unsupported_keywords || [];
+  const proxyApp = kwAudit?.proxy_applicability || qcAny?.proxy_applicability || activeStudy?.results?.proxy_applicability;
   const readinessPct = !activeStudy
     ? 0
     : qc?.is_complete
@@ -342,6 +348,61 @@ export function DataHubScreen() {
               </div>
             )}
           </div>
+
+          {/* Phase 3.2: ECLIPSE Keyword Inventory & Proxy Applicability Audit */}
+          {(keywordsFound.length > 0 || unsupportedKeywords.length > 0 || proxyApp) && (
+            <div className="pf-card p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[13px] font-semibold text-ink">
+                  ECLIPSE Keyword Audit &amp; Proxy Applicability
+                </h2>
+                {proxyApp && (
+                  <span
+                    className="rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold"
+                    style={
+                      proxyApp.level === 'APPROPRIATE'
+                        ? { backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }
+                        : { backgroundColor: 'var(--c-chip-warn-bg)', color: 'var(--c-chip-warn-fg)' }
+                    }
+                  >
+                    Proxy: {proxyApp.level}
+                  </span>
+                )}
+              </div>
+              {proxyApp?.note && <p className="text-[11px] text-slate leading-snug">{proxyApp.note}</p>}
+              {keywordsFound.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[10px] font-mono uppercase text-slate">Parsed &amp; Honored Keywords ({keywordsFound.length})</div>
+                  <div className="flex flex-wrap gap-1">
+                    {keywordsFound.map((kw) => (
+                      <span
+                        key={kw}
+                        className="rounded-full px-2 py-0.5 font-mono text-[10px]"
+                        style={{ backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }}
+                      >
+                        {kw}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {unsupportedKeywords.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[10px] font-mono uppercase text-amber-300">
+                    Flagged Unsupported Keywords ({unsupportedKeywords.length} — Requires OPM Flow)
+                  </div>
+                  <div className="space-y-1">
+                    {unsupportedKeywords.map((uk) => (
+                      <div key={uk.keyword} className="flex items-start gap-2 text-[11px] rounded-[8px] border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5">
+                        <span className="font-mono font-semibold text-amber-300 shrink-0">{uk.keyword}</span>
+                        <span className="text-slate">{uk.reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="pf-card p-4">
             <h2 className="text-[13px] font-semibold text-ink mb-2">

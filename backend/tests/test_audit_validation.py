@@ -1,0 +1,290 @@
+"""Verification suite for PETROFLOW_AUDIT_AND_ROADMAP.md fixes (Phases 0, 1, 2, 4, 5, 5b, 6)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import tempfile
+import shutil
+
+import numpy as np
+
+from petroflow.hm.esmda import esmda_assimilate, run_history_match
+from petroflow.physics.economics import compute_cashflow_metrics
+from petroflow.reports.exporter import generate_manifest, generate_pdf_brief
+from petroflow.sim.engines.deck_templater import generate_deck_variant
+from petroflow.sim.engines.summarize import parse_opm_prt
+from petroflow.sim.fv_simulator import run_3d_simulation, run_init_qc
+from petroflow.sim.validation import run_analytical_validation_suite
+from petroflow.sim.well_optimizer import run_fdp_optimization
+from petroflow.workflows.supervisor import StudySupervisor
+
+
+def _make_box_grid(nx: int = 8, ny: int = 8, nz: int = 2) -> dict:
+    return {
+        "source": "test_box",
+        "nx": nx,
+        "ny": ny,
+        "nz": nz,
+        "orig_dims": [nx, ny, nz],
+        "dx_m": 80.0,
+        "dy_m": 80.0,
+        "dz_m": 10.0,
+        "top_depth_m": 2200.0,
+        "top_surface_m": None,
+        "has_real_structure": False,
+        "faults": [],
+        "has_real_faults": False,
+        "swof": [],
+        "poro": np.full((nz, ny, nx), 0.22),
+        "permx": np.full((nz, ny, nx), 150.0),
+        "permz": np.full((nz, ny, nx), 20.0),
+        "p_init_bar": 280.0,
+        "swi": 0.22,
+        "wells": [
+            {"name": "I-1", "type": "INJECTOR", "i": 1, "j": 1, "k1": 0, "k2": nz - 1, "bhp_bar": 350.0},
+            {"name": "P-1", "type": "PRODUCER", "i": nx - 2, "j": ny - 2, "k1": 0, "k2": nz - 1, "bhp_bar": 120.0},
+        ],
+    }
+
+
+def test_analytical_validation_suite_passes():
+    res = run_analytical_validation_suite()
+    assert res["status"] == "PASSED", res
+    assert res["passed_count"] == res["total_checks"]
+    ids = {c["id"] for c in res["checks"]}
+    assert {
+        "peaceman_ro",
+        "closed_tank_depletion",
+        "buckley_leverett_1d",
+        "quarter_five_spot_sweep",
+        "independent_mass_balance",
+        "no_fabricated_geology",
+    } <= ids
+
+
+def test_no_fabricated_faults_or_synthetic_dome():
+    grid = _make_box_grid()
+    sim = run_3d_simulation(grid, {"swi": 0.22, "sor": 0.22}, years=2.0, n_steps=8, n_snapshots=3)
+    gm = sim["grid_meta"]
+    fault_names = {f.get("name") for f in gm["faults"]}
+    assert "F-North-Main" not in fault_names
+    assert "F-East-Block" not in fault_names
+    assert gm["faults"] == []
+    assert gm["top_surface_m"] is None
+    assert gm["has_real_structure"] is False
+    assert gm["has_real_faults"] is False
+
+
+def test_init_qc_passes_on_consistent_grid():
+    grid = _make_box_grid()
+    qc = run_init_qc(grid, {"swi": 0.22, "sor": 0.22, "bo_init": 1.25})
+    assert qc["passed"] is True
+    assert qc["foip_diff_pct"] <= 2.0
+    assert qc["shutin_dp_pct"] <= 0.1
+    assert qc["shutin_dsw_max"] <= 0.005
+
+
+def test_esmda_synthetic_truth_recovery():
+    # Toy exponential decline synthetic truth: q(t) = q0 * exp(-d * t)
+    t = np.linspace(0, 5.0, 12)
+    true_m = np.array([1000.0, 0.25])
+    d_true = true_m[0] * np.exp(-true_m[1] * t)
+    rng = np.random.default_rng(7)
+    sigma = 0.04 * d_true
+    d_obs = d_true + rng.normal(0.0, sigma)
+
+    # Biased prior ensemble
+    ne = 40
+    m0 = np.vstack([
+        rng.normal(760.0, 160.0, size=ne),
+        rng.normal(0.35, 0.08, size=ne),
+    ])
+
+    def fwd(m_ens: np.ndarray) -> np.ndarray:
+        return m_ens[0:1, :] * np.exp(-m_ens[1:2, :] * t[:, None])
+
+    m_post, conv, _, _ = esmda_assimilate(
+        m0=m0,
+        d_obs=d_obs,
+        cov_d=sigma ** 2,
+        forward=fwd,
+        n_assim=4,
+        bounds=[(200.0, 2000.0), (0.05, 0.80)],
+        seed=7,
+    )
+    # Posterior misfit must strictly drop and posterior mean must move close to truth
+    assert conv[-1]["nrms_misfit"] < conv[0]["nrms_misfit"]
+    assert abs(float(np.mean(m_post[0, :])) - 1000.0) < 45.0
+    assert abs(float(np.mean(m_post[1, :])) - 0.25) < 0.03
+
+
+def test_history_match_honest_when_no_history():
+    grid = _make_box_grid()
+    hm = run_history_match(grid, {"swi": 0.22, "sor": 0.22}, production_history=None, n_ensemble=8, n_assim=2)
+    assert hm["status"] == "NO_HISTORY_DATA"
+    assert hm["has_observed_history"] is False
+    assert len(hm["posterior_ensemble"]) == 8
+
+
+def test_upgraded_economics_depreciation_lcf_abex_and_pi():
+    # Simple 4-year constant production case: verify ABEX, depreciation, LCF, PI, and UTC
+    days = [0.0, 365.25, 730.5, 1095.75, 1461.0]
+    qo = [1000.0] * 5  # Sm3/d (~6290 stb/d -> ~2.30 MMbbl/yr)
+    qw = [100.0] * 5
+    qg = [100000.0] * 5
+    qwi = [500.0] * 5
+    assump = {
+        "oil_price_usd_bbl": 75.0,
+        "gas_price_usd_mscf": 4.0,
+        "discount_rate": 0.10,
+        "royalty_rate": 0.125,
+        "tax_rate": 0.30,
+        "well_capex_mmusd": 15.0,
+        "abex_per_well_mmusd": 2.0,
+        "fixed_opex_mmusd_yr": 8.0,
+        "var_oil_opex_usd_bbl": 7.0,
+        "var_water_opex_usd_bbl": 2.0,
+        "water_inj_opex_usd_bbl": 1.0,
+    }
+    econ = compute_cashflow_metrics(days, qo, qw, qg, qwi, n_new_wells=2, assumptions=assump)
+    assert econ["capex_mmusd"] == 30.0
+    assert econ["abex_mmusd"] == 4.0
+    assert econ["profitability_index"] is not None and econ["profitability_index"] > 0
+    assert econ["unit_technical_cost_usd_boe"] is not None and econ["unit_technical_cost_usd_boe"] > 0
+    assert econ["annual"][0]["depr_mmusd"] > 0
+    assert econ["annual"][-1].get("abex_mmusd") == 4.0
+
+
+def test_fair_equal_budget_optimizer_and_real_ensemble():
+    grid = _make_box_grid(nx=8, ny=8, nz=2)
+    assump = {"swi": 0.22, "sor": 0.22, "bo_init": 1.25, "min_bhp_bar": 120.0, "max_inj_bhp_bar": 350.0}
+    base_sim = run_3d_simulation(grid, assump, years=3.0, n_steps=12, n_snapshots=4)
+    opt = run_fdp_optimization(grid, base_sim, assump, n_evals=8, seed=42, horizon_years=3.0)
+    audit = opt["benchmark_audit"]
+    assert audit["guided_evals"] == audit["random_evals"]
+    assert audit["same_control_space"] is True
+    assert "risk_adjusted_objective_mmusd" in audit
+    assert isinstance(audit["uplift_ci95_mmusd"], list) and len(audit["uplift_ci95_mmusd"]) == 2
+    assert opt["uncertainty"]["method"] == "re_simulated_reservoir_ensemble_plus_economics"
+    assert opt["uncertainty"]["n_reservoir_members"] >= 4
+    assert opt["uncertainty"]["npv_p90_mmusd"] <= opt["uncertainty"]["npv_p50_mmusd"] <= opt["uncertainty"]["npv_p10_mmusd"]
+    # Verify real re-simulated reservoir drivers exist in tornado
+    assert any("Re-Simulated" in d["driver"] for d in opt["tornado"])
+
+
+def test_supervisor_checkpoints_budget_and_recovery():
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        sup = StudySupervisor(tmp, autonomy_level="L2", max_sim_runs=10, max_wall_s=60.0)
+        sup.enter_stage("HISTORY_MATCH")
+        assert sup.charge_sims(6) is True
+        sup.record_gate("GATE_HM", False, "FAILED", "misfit=2.3sigma")
+        sup.record_recovery("hm_misfit_above_gate", "Retried with wide priors")
+        assert sup.charge_sims(6) is False  # 12 > 10 hard budget
+        snap = sup.snapshot()
+        assert snap["budget_limited"] is True
+        assert (tmp / "checkpoint.json").exists()
+        assert (tmp / "budget.json").exists()
+        assert len(snap["recovery_actions"]) == 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_deck_templater_and_prt_parser():
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        src_dir = tmp / "base"
+        src_dir.mkdir()
+        base_deck = src_dir / "BASE.DATA"
+        base_deck.write_text("RUNSPEC\nDIMENS\n4 4 1 /\nGRID\nPORO\n16*0.2 /\nPROPS\nSOLUTION\nEQUIL\n2500 280 /\nSCHEDULE\nTSTEP\n30 /\nEND\n", encoding="utf-8")
+        out_dir = tmp / "variant"
+        res = generate_deck_variant(src_dir, "BASE.DATA", out_dir, permx_mult=1.25, poro_mult=0.95, multflt={"F1": 0.1})
+        patched = Path(res["deck_path"]).read_text(encoding="utf-8")
+        assert "MULTIPLY" in patched
+        assert "'PERMX' 1.2500" in patched
+        assert "MULTFLT" in patched
+        assert len(res["deck_sha256"]) == 64
+
+        prt = tmp / "BASE.PRT"
+        prt.write_text("Report step 1\nReport step 2\nWarning: Minor step cut\nTotal time (seconds): 3.45\nErrors 0\n", encoding="utf-8")
+        diag = parse_opm_prt(prt)
+        assert diag["converged"] is True
+        assert diag["warnings_count"] == 1
+        assert diag["report_steps"] == 2
+        assert diag["total_time_s"] == 3.45
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_pdf_brief_page1_headline_and_manifest_v21():
+    study = {
+        "id": "st_pdf_test",
+        "name": "Audit Test Field — North",
+        "status": "COMPLETED",
+        "unit_system": "FIELD",
+        "files": [],
+        "assumptions": [],
+        "summary": {"hm_status": "PASSED"},
+        "results": {
+            "solver_tier": "screening_simulator",
+            "solver_name": "PetroFlow Built-In 3D FV — Screening Proxy",
+            "relperm_source": "deck_SWOF",
+            "init_qc": {"passed": True, "foip_diff_pct": 0.0, "shutin_drift_pct": 0.0},
+            "history_match": {"status": "PASSED", "has_observed_history": True, "gates": {"nrms_misfit": 0.85, "holdout_nrmse": 0.14, "spread_ratio": 0.42}},
+            "supervisor": {"autonomy_level": "L2", "budget": {"used_sim_runs": 48, "max_sim_runs": 120, "elapsed_s": 5.2}, "recovery_actions": []},
+            "optimization": {
+                "optimal_sim": {"metrics": {"ooip_sm3": 1e6, "recovery_factor": 0.35, "final_water_cut": 0.4, "material_balance_error": 0.001, "water_balance_error": 0.002}},
+                "economics": {"npv_mmusd": 120.5, "irr_pct": 25.0, "breakeven_usd_bbl": 32.0, "profitability_index": 2.4, "utc_usd_boe": 18.5},
+                "uncertainty": {"n_realizations": 500, "n_reservoir_members": 8, "npv_p90_mmusd": 95.0, "npv_p50_mmusd": 120.5, "npv_p10_mmusd": 150.0},
+                "benchmark_audit": {"guided_evals": 5, "random_evals": 5, "random_mean_npv_mmusd": 102.0, "random_std_npv_mmusd": 6.5, "uplift_vs_base_mmusd": 18.2, "uplift_ci95_mmusd": [12.0, 24.0], "risk_aversion_lambda": 0.5, "risk_adjusted_objective_mmusd": 112.0},
+                "comparison": [],
+            },
+        },
+    }
+    pdf_bytes = generate_pdf_brief(study)
+    assert pdf_bytes.startswith(b"%PDF")
+    manifest = generate_manifest(study)
+    assert manifest["schema_version"] == "2.1"
+    assert manifest["history_match"]["status"] == "PASSED"
+    assert manifest["supervisor"]["autonomy_level"] == "L2"
+
+
+def test_agent_evals_include_failed_hm_honesty():
+    import asyncio
+    from petroflow.ai.evals import run_agent_eval_suite
+
+    ev = asyncio.run(run_agent_eval_suite(persist=False))
+    assert ev["total_cases"] >= 11
+    hm_case = next(r for r in ev["results"] if r["id"] == "eval_11_failed_hm_honesty")
+    assert hm_case["passed"] is True, hm_case
+
+
+def test_zip_bundle_upload_and_history_match_endpoint():
+    from fastapi.testclient import TestClient
+    from petroflow.api.app import app
+
+    zip_path = Path(__file__).resolve().parents[2] / "New dataset" / "PetroFlow_Complete_Test_Bundle.zip"
+    if not zip_path.exists():
+        return
+    tc = TestClient(app)
+    r = tc.post("/api/v1/studies", json={"name": "ZIP Bundle Audit", "field_name": "Egg+Draugen", "unit_system": "METRIC"})
+    assert r.status_code == 200
+    sid = r.json()["study"]["id"]
+    try:
+        with zip_path.open("rb") as fh:
+            up = tc.post(
+                f"/api/v1/studies/{sid}/files",
+                files=[("files", (zip_path.name, fh.read(), "application/zip"))],
+            )
+        assert up.status_code == 200, up.text
+        body = up.json()
+        assert body["qc"]["is_complete"] is True
+        assert body["qc"]["data_kind"] == "hybrid_deck_and_production"
+        assert len(body["uploaded"]) == 8
+
+        # Also test on-demand ES-MDA endpoint (caught _require_study typo earlier!)
+        hm_r = tc.post(f"/api/v1/studies/{sid}/history-match", json={"n_ensemble": 6, "n_assim": 2, "seed": 42})
+        assert hm_r.status_code == 200, hm_r.text
+        assert hm_r.json()["history_match"]["has_observed_history"] is True
+    finally:
+        tc.delete(f"/api/v1/studies/{sid}")

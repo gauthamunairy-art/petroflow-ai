@@ -24,6 +24,9 @@ export function DevelopScreen() {
   ];
 
   const recWells: any[] = activeStudy?.results?.optimization?.recommended_wells || [];
+  const benchAudit = activeStudy?.results?.optimization?.benchmark_audit;
+  const optEcon = activeStudy?.results?.optimization?.economics;
+  const baseEcon = activeStudy?.results?.optimization?.base_economics;
 
   const scenarioOpt: EChartsOption = useMemo(
     () => ({
@@ -212,6 +215,59 @@ export function DevelopScreen() {
                   {w.name} ({w.type || 'INFILL'}, i={w.i}, j={w.j})
                 </span>
               ))}
+            </div>
+          )}
+
+          {/* Incremental Economics vs Base ("No Further Action") + Fair Equal-Budget Random Benchmark Audit */}
+          {(benchAudit || optEcon) && (
+            <div className="border-t border-line pt-3 grid grid-cols-1 md:grid-cols-2 gap-3 text-[11.5px]">
+              {benchAudit && (
+                <div className="rounded-[10px] border border-line bg-basin/50 px-3.5 py-2.5 space-y-1">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-flow-soft">
+                    Fair Benchmark Audit ({benchAudit.guided_evals} Guided vs {benchAudit.random_evals} Random · Same BHP Space)
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-ink">
+                    <span>
+                      Base (No Action): <strong>{baseEcon ? fmtCurrencyMM(baseEcon.npv_mmusd) : '—'}</strong>
+                    </span>
+                    <span>
+                      ΔNPV vs Base:{' '}
+                      <strong className={benchAudit.uplift_vs_base_mmusd >= 0 ? 'text-flow-soft' : 'text-amber-400'}>
+                        {fmtCurrencyMM(benchAudit.uplift_vs_base_mmusd, true)}
+                      </strong>
+                    </span>
+                    <span>
+                      Random Mean ± Std: <strong>{fmtCurrencyMM(benchAudit.random_mean_npv_mmusd)} ± {fmtCurrencyMM(benchAudit.random_std_npv_mmusd)}</strong>
+                    </span>
+                    {benchAudit.risk_adjusted_objective_mmusd != null && (
+                      <span>
+                        Risk-Adj J (λ={benchAudit.risk_aversion_lambda ?? 0.5}): <strong className="text-flow-soft">{fmtCurrencyMM(benchAudit.risk_adjusted_objective_mmusd)}</strong>
+                      </span>
+                    )}
+                    {Array.isArray(benchAudit.uplift_ci95_mmusd) && (
+                      <span>
+                        95% CI Uplift: <strong>[{fmtCurrencyMM(benchAudit.uplift_ci95_mmusd[0], true)}, {fmtCurrencyMM(benchAudit.uplift_ci95_mmusd[1], true)}]</strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+              {optEcon && (
+                <div className="rounded-[10px] border border-line bg-basin/50 px-3.5 py-2.5 space-y-1">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-gold">
+                    Upgraded Fiscal &amp; Lifecycle Metrics (§15)
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-ink">
+                    <span>CAPEX: <strong>{fmtCurrencyMM(optEcon.capex_mmusd)}</strong></span>
+                    <span>ABEX: <strong>{fmtCurrencyMM(optEcon.abex_mmusd ?? 0)}</strong></span>
+                    <span>PI: <strong>{optEcon.profitability_index != null ? `${optEcon.profitability_index}×` : '—'}</strong></span>
+                    <span>UTC: <strong>{optEcon.unit_technical_cost_usd_boe != null ? `$${optEcon.unit_technical_cost_usd_boe}/boe` : '—'}</strong></span>
+                  </div>
+                  {optEcon.fiscal_notes && (
+                    <div className="text-[10px] text-slate">{optEcon.fiscal_notes}</div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

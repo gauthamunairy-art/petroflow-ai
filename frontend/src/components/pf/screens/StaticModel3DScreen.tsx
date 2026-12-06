@@ -179,9 +179,21 @@ export function StaticModel3DScreen() {
 
               <div className="space-y-1.5 text-[11px]">
                 <div className="text-[10px] text-[#8A90A0]">Visibility</div>
-                <label className="flex items-center gap-2 cursor-pointer text-[#F2F4F8]">
-                  <input type="checkbox" checked={showFaults} onChange={(e) => setShowFaults(e.target.checked)} className="accent-[#F2E2AA]" />
-                  <span>Fault planes</span>
+                <label className={`flex items-center gap-2 ${activeGrid && !activeGrid.grid_meta.has_real_faults ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} text-[#F2F4F8]`}>
+                  <input
+                    type="checkbox"
+                    checked={showFaults && (!activeGrid || Boolean(activeGrid.grid_meta.has_real_faults))}
+                    disabled={Boolean(activeGrid && !activeGrid.grid_meta.has_real_faults)}
+                    onChange={(e) => setShowFaults(e.target.checked)}
+                    className="accent-[#F2E2AA]"
+                  />
+                  <span>
+                    {activeGrid
+                      ? activeGrid.grid_meta.has_real_faults
+                        ? `Deck faults (${activeGrid.grid_meta.faults?.length ?? 0})`
+                        : 'No faults in deck'
+                      : 'Fault planes'}
+                  </span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer text-[#F2F4F8]">
                   <input type="checkbox" checked={showWells} onChange={(e) => setShowWells(e.target.checked)} className="accent-[#F2E2AA]" />
@@ -191,6 +203,13 @@ export function StaticModel3DScreen() {
                   <input type="checkbox" checked={showFootprint} onChange={(e) => setShowFootprint(e.target.checked)} className="accent-[#F2E2AA]" />
                   <span>Structural footprint</span>
                 </label>
+                {activeGrid && (
+                  <div className="pt-1 text-[9.5px] font-mono text-[#9BA3B4] leading-snug">
+                    {activeGrid.grid_meta.has_real_structure
+                      ? 'Structure: Real TOPS / ZCORN horizon'
+                      : 'Structure: Flat sector (no TOPS/ZCORN in input)'}
+                  </div>
+                )}
               </div>
 
               <div className="border-t border-[#26262C] pt-2 space-y-1.5 text-[11px]">

@@ -83,10 +83,37 @@ def generate_timeseries_csv(study: dict[str, Any]) -> str:
     return buf.getvalue()
 
 
+def _latin1(text: str) -> str:
+    """Sanitize Unicode engineering glyphs to ASCII/Latin-1 so FPDF Helvetica never fails."""
+    repl = {
+        "—": "-",
+        "–": "-",
+        "·": "|",
+        "×": "x",
+        "σ": "sigma",
+        "Δ": "Delta",
+        "φ": "phi",
+        "±": "+/-",
+        "≤": "<=",
+        "≥": ">=",
+        "★": "*",
+        "“": '"',
+        "”": '"',
+        "’": "'",
+    }
+    out = str(text)
+    for k, v in repl.items():
+        out = out.replace(k, v)
+    return out.encode("latin-1", "replace").decode("latin-1")
+
+
 def generate_manifest(study: dict[str, Any]) -> dict[str, Any]:
     results = study.get("results") or {}
+    hm = results.get("history_match") or {}
+    sup = results.get("supervisor") or {}
+    opt = results.get("optimization") or {}
     return {
-        "schema_version": "2.0",
+        "schema_version": "2.1",
         "petroflow_version": __version__,
         "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "study_id": study["id"],
@@ -95,6 +122,23 @@ def generate_manifest(study: dict[str, Any]) -> dict[str, Any]:
         "unit_system": study["unit_system"],
         "solver_tier": results.get("solver_tier", "none"),
         "solver_name": results.get("solver_name", "none"),
+        "relperm_source": results.get("relperm_source", "unknown"),
+        "horizon_years": results.get("horizon_years"),
+        "proxy_applicability": results.get("proxy_applicability"),
+        "init_qc": results.get("init_qc"),
+        "history_match": {
+            "status": hm.get("status", "NOT_RUN"),
+            "has_observed_history": hm.get("has_observed_history", False),
+            "gates": hm.get("gates"),
+            "seed": hm.get("seed", 42),
+        },
+        "benchmark_audit": opt.get("benchmark_audit"),
+        "supervisor": {
+            "autonomy_level": sup.get("autonomy_level", "L2"),
+            "budget": sup.get("budget"),
+            "gate_decisions": sup.get("gate_decisions", []),
+            "recovery_actions": sup.get("recovery_actions", []),
+        },
         "files": [
             {"rel_path": f["rel_path"], "sha256": f["sha256"], "size_bytes": f["size_bytes"]}
             for f in (study.get("files") or [])
@@ -106,59 +150,93 @@ def generate_manifest(study: dict[str, Any]) -> dict[str, Any]:
 
 
 def generate_pdf_brief(study: dict[str, Any]) -> bytes:
-    """Generate an honest Executive FDP Decision Brief PDF stating exact solver tier and provenance."""
+    """Generate an honest Executive FDP Decision Brief PDF stating exact HM status, solver tier, and provenance (Phase 9)."""
     results = study.get("results") or {}
     opt = results.get("optimization") or {}
     econ = opt.get("economics") or {}
     unc = opt.get("uncertainty") or {}
+    hm = results.get("history_match") or {}
+    init_qc = results.get("init_qc") or {}
+    audit = opt.get("benchmark_audit") or {}
+    sup = results.get("supervisor") or {}
     sim = opt.get("optimal_sim") or results.get("simulation") or {}
     metrics = sim.get("metrics") or {}
+
+    hm_status = hm.get("status", "NOT_RUN")
+    solver_tier = results.get("solver_tier", "N/A")
+    fidelity_label = "OPM Flow Verified" if solver_tier == "opm_flow_verified" else "Screening Proxy (2-Phase IMPES)"
 
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
 
     pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 10, f"PetroFlow AI - Field Development Decision Brief", ln=True)
+    pdf.cell(0, 10, _latin1("PetroFlow AI - Field Development Decision Brief"), ln=True)
+    # Mandatory Phase 9 Page-1 Headline Banner
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.cell(0, 7, _latin1(f"Status: HM {hm_status} | Fidelity: {fidelity_label}"), ln=True)
     pdf.set_font("Helvetica", "", 10)
-    pdf.cell(0, 6, f"Study: {study.get('name')} ({study.get('id')})  |  Status: {study.get('status')}", ln=True)
-    pdf.cell(0, 6, f"Solver Tier: {results.get('solver_tier', 'N/A')} ({results.get('solver_name', 'N/A')})", ln=True)
-    pdf.ln(4)
+    pdf.cell(0, 6, _latin1(f"Study: {study.get('name')} ({study.get('id')})  |  Run Status: {study.get('status')}"), ln=True)
+    pdf.cell(0, 6, _latin1(f"Solver Tier: {solver_tier} ({results.get('solver_name', 'N/A')})  |  RelPerm: {results.get('relperm_source', 'N/A')}"), ln=True)
+    if init_qc:
+        pdf.cell(0, 6, _latin1(f"Init QC (t=0): {'PASS' if init_qc.get('passed') else 'WARN'} (FOIP diff {init_qc.get('foip_diff_pct', 'N/A')}%, shut-in drift {init_qc.get('shutin_drift_pct', 'N/A')}%)"), ln=True)
+    pdf.ln(3)
 
     pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, "1. Key Reservoir & Economic Outcomes", ln=True)
+    pdf.cell(0, 8, _latin1("1. Key Reservoir, History Match & Economic Outcomes"), ln=True)
     pdf.set_font("Helvetica", "", 10)
+    hm_gates = hm.get("gates") or {}
     rows = [
         f"OOIP: {metrics.get('ooip_sm3', 0):,.0f} Sm3   |   Recovery Factor: {metrics.get('recovery_factor', 0)*100:.2f}%",
-        f"Base After-Tax NPV: ${econ.get('npv_mmusd', 'N/A')} MM   |   IRR: {econ.get('irr_pct', 'N/A')}%   |   Break-even: ${econ.get('breakeven_usd_bbl', 'N/A')}/bbl",
-        f"SPE-PRMS Uncertainty (N={unc.get('n_realizations', 500)}): P90=${unc.get('npv_p90_mmusd', 'N/A')}MM | P50=${unc.get('npv_p50_mmusd', 'N/A')}MM | P10=${unc.get('npv_p10_mmusd', 'N/A')}MM",
-        f"Final Water Cut: {metrics.get('final_water_cut', 0)*100:.1f}%   |   Material Balance Error: {metrics.get('material_balance_error', 0):.5f}",
+        f"After-Tax NPV: ${econ.get('npv_mmusd', 'N/A')} MM (Delta vs Base: {audit.get('uplift_vs_base_mmusd', 0):+.1f} MM)  |  IRR: {econ.get('irr_pct', 'N/A')}%  |  Break-even: ${econ.get('breakeven_usd_bbl', 'N/A')}/bbl",
+        f"Risk-Adjusted Objective J (lambda={audit.get('risk_aversion_lambda', 0.5)}): ${audit.get('risk_adjusted_objective_mmusd', 'N/A')} MM  |  PI: {econ.get('profitability_index', 'N/A')}x  |  UTC: ${econ.get('utc_usd_boe', 'N/A')}/boe",
+        f"Re-Simulated Uncertainty (N={unc.get('n_realizations', 500)}, {unc.get('n_reservoir_members', 1)} ens members): P90=${unc.get('npv_p90_mmusd', 'N/A')}MM | P50=${unc.get('npv_p50_mmusd', 'N/A')}MM | P10=${unc.get('npv_p10_mmusd', 'N/A')}MM",
+        f"History Match ({hm_status}): Misfit={hm_gates.get('nrms_misfit', 'N/A')} sigma  |  Holdout NRMSE={hm_gates.get('holdout_nrmse', 'N/A')}  |  Spread={hm_gates.get('spread_ratio', 'N/A')}",
+        f"Independent Oil MB Err: {metrics.get('material_balance_error', 0):.5f}  |  Water MB Err: {metrics.get('water_balance_error', 0):.5f}  |  Final Water Cut: {metrics.get('final_water_cut', 0)*100:.1f}%",
     ]
     for r in rows:
-        pdf.cell(0, 6, r, ln=True)
-    pdf.ln(4)
+        pdf.cell(0, 6, _latin1(r), ln=True)
+    pdf.ln(3)
 
     pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, "2. Scenario Comparison", ln=True)
+    pdf.cell(0, 8, _latin1("2. Scenario Comparison & Equal-Budget Benchmark"), ln=True)
     pdf.set_font("Helvetica", "", 10)
     for c in (opt.get("comparison") or []):
         pdf.cell(
             0,
             6,
-            f"- {c['scenario']}: NPV=${c['npv_mmusd']}MM, RF={c['recovery_factor']*100:.1f}%, Wells={c['total_wells']} (+{c['new_wells']} new), CAPEX=${c['capex_mmusd']}MM",
+            _latin1(f"- {c['scenario']}: NPV=${c['npv_mmusd']}MM (Delta={c.get('delta_npv_vs_base_mmusd', 0):+.1f}MM), RF={c['recovery_factor']*100:.1f}%, Wells={c['total_wells']} (+{c['new_wells']} new), CAPEX=${c['capex_mmusd']}MM"),
             ln=True,
         )
-    pdf.ln(4)
+    if audit:
+        ci = audit.get("uplift_ci95_mmusd") or [0, 0]
+        pdf.cell(
+            0,
+            6,
+            _latin1(f"Benchmark Audit: Guided={audit.get('guided_evals')} vs Random={audit.get('random_evals')} evals | Random Mean=${audit.get('random_mean_npv_mmusd')} +/- ${audit.get('random_std_npv_mmusd')}MM | 95% CI Uplift=[{ci[0]:+.1f}, {ci[1]:+.1f}]MM"),
+            ln=True,
+        )
+    if sup.get("budget"):
+        b = sup["budget"]
+        pdf.cell(
+            0,
+            6,
+            _latin1(f"Autonomous Supervisor ({sup.get('autonomy_level', 'L2')}): {b.get('used_sim_runs', 0)}/{b.get('max_sim_runs', 120)} sim runs used ({b.get('elapsed_s', 0)}s), {len(sup.get('recovery_actions', []))} recovery actions"),
+            ln=True,
+        )
+    pdf.ln(3)
 
     pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, "3. Engineering Caveat & Provenance", ln=True)
+    pdf.cell(0, 8, _latin1("3. Engineering Caveat & Provenance"), ln=True)
     pdf.set_font("Helvetica", "", 9)
     pdf.multi_cell(
         0,
         5,
-        "All figures above are computed directly by PetroFlow's deterministic physics and economics engines "
-        "from the uploaded dataset and explicit assumptions. Conceptual well trajectories require drilling "
-        "anti-collision review, and screening simulator recommendations should be confirmed in full-physics "
-        "OPM Flow prior to final investment decision (FID).",
+        _latin1(
+            "All figures above are computed directly by PetroFlow's deterministic physics and economics engines "
+            "from the uploaded dataset and explicit assumptions. Screening proxy recommendations should be "
+            "confirmed in full-physics OPM Flow prior to Final Investment Decision (FID), and any FAILED or "
+            "NO_HISTORY_DATA match status disqualifies forecasts from reserve booking."
+        ),
     )
     return bytes(pdf.output())

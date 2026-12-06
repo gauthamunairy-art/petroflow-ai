@@ -229,9 +229,11 @@ function buildGridSampler(
       const idx2d = iy * gnx + ix;
       const idx3d = iz * gnx * gny + iy * gnx + ix;
 
-      // Invert depth so shallower structure rises upward as anticline/crest
-      const zDepth = topSurf[idx2d] ?? meta.top_depth_m;
-      const elev = 0.65 * (1 - (zDepth - topMin) / topSpan);
+      // Invert depth so shallower structure rises upward; keep flat if no real TOPS/ZCORN surface exists
+      const elev =
+        topSurf.length > 0
+          ? 0.65 * (1 - ((topSurf[idx2d] ?? meta.top_depth_m) - topMin) / topSpan)
+          : 0.22;
 
       const raw = arr[idx3d] ?? arr[idx2d] ?? 0.2;
       const norm = (raw - aMin) / Math.max(1e-6, aMax - aMin);
@@ -916,8 +918,10 @@ export function Reservoir3DCanvas({
       });
     }
 
-    // 4. Translucent Coral Fault Planes
-    if (showFaults) {
+    // 4. Fault Planes — Phase 0.1 honesty: ONLY render faults if present in live deck FAULTS (or offline preview)
+    const liveHasFaults = liveGrid ? Boolean(liveGrid.grid_meta.has_real_faults && (liveGrid.grid_meta.faults?.length ?? 0) > 0) : true;
+    if (showFaults && liveHasFaults) {
+      const realFaultList = liveGrid?.grid_meta.faults || [];
       const faultGeo = new THREE.PlaneGeometry(D * 0.96, H * 2.1);
       const addFaultPlane = (uCenter: number, tilt: number, opacity: number) => {
         const mesh = new THREE.Mesh(
@@ -929,8 +933,16 @@ export function Reservoir3DCanvas({
         mesh.rotation.z = 0.14;
         rootGroup.add(mesh);
       };
-      addFaultPlane(0.66, -0.14, 0.22);
-      addFaultPlane(0.31, -0.08, 0.16);
+      if (realFaultList.length > 0) {
+        const count = Math.min(4, realFaultList.length);
+        for (let fi = 0; fi < count; fi++) {
+          const uPos = 0.22 + (0.56 * (fi + 0.5)) / count;
+          addFaultPlane(uPos, -0.10 + fi * 0.04, 0.20);
+        }
+      } else {
+        addFaultPlane(0.66, -0.14, 0.22);
+        addFaultPlane(0.31, -0.08, 0.16);
+      }
     }
 
     // 5. Wells — use REAL live backend wells when available!

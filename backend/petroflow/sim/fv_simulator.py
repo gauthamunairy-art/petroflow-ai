@@ -162,25 +162,42 @@ def build_grid_model_from_ingested(
         if "init_pressure_bar" not in assumptions and deck.get("equil") and len(deck["equil"]) >= 2:
             p_init = max(40.0, float(deck["equil"][1]) * p_fac)
 
+        # Build COMPDAT lookup per well to honor real perforation intervals & wellbore radius
+        comp_by_well: dict[str, list[dict[str, Any]]] = {}
+        for cd in deck.get("compdat", []):
+            comp_by_well.setdefault(cd["well"], []).append(cd)
+
         wells: list[dict[str, Any]] = []
         for w in deck.get("wells", []):
             wi = max(0, min(nx - 1, int((w.get("i", 1) - 1) * nx // max(1, nx0))))
             wj = max(0, min(ny - 1, int((w.get("j", 1) - 1) * ny // max(1, ny0))))
             wtype = w.get("type", "PRODUCER").upper()
+            cds = comp_by_well.get(w["name"], [])
+            if cds:
+                k1_orig = min(c["k1"] for c in cds)
+                k2_orig = max(c["k2"] for c in cds)
+                k1_mapped = max(0, min(nz - 1, int((k1_orig - 1) * nz // max(1, nz0))))
+                k2_mapped = max(k1_mapped, min(nz - 1, int((k2_orig - 1) * nz // max(1, nz0))))
+                rws = [c["rw_raw"] for c in cds if c.get("rw_raw")]
+                rw_m = float(np.mean(rws)) * l_fac if rws else 0.11
+                rw_m = max(0.04, min(0.5, rw_m))
+            else:
+                k1_mapped, k2_mapped, rw_m = 0, nz - 1, 0.11
             wells.append({
                 "name": w["name"],
                 "type": wtype,
                 "i": wi,
                 "j": wj,
-                "k1": 0,
-                "k2": nz - 1,
+                "k1": k1_mapped,
+                "k2": k2_mapped,
+                "rw_m": round(rw_m, 4),
                 "bhp_bar": float(assumptions.get("max_inj_bhp_bar", 360.0)) if wtype == "INJECTOR" else float(assumptions.get("min_bhp_bar", 100.0)),
                 "source": "deck",
             })
         if not wells:
             wells = [
-                {"name": "I-1", "type": "INJECTOR", "i": 1, "j": 1, "k1": 0, "k2": nz - 1, "bhp_bar": p_init * 1.25, "source": "default"},
-                {"name": "P-1", "type": "PRODUCER", "i": nx - 2, "j": ny - 2, "k1": 0, "k2": nz - 1, "bhp_bar": p_init * 0.45, "source": "default"},
+                {"name": "I-1", "type": "INJECTOR", "i": 1, "j": 1, "k1": 0, "k2": nz - 1, "rw_m": 0.11, "bhp_bar": p_init * 1.25, "source": "default"},
+                {"name": "P-1", "type": "PRODUCER", "i": nx - 2, "j": ny - 2, "k1": 0, "k2": nz - 1, "rw_m": 0.11, "bhp_bar": p_init * 0.45, "source": "default"},
             ]
 
         equil = deck.get("equil") or []
@@ -194,6 +211,37 @@ def build_grid_model_from_ingested(
         ntg_mean = round(float(np.mean(ntg0[act_mask_bool])) if act_mask_bool.any() else float(np.mean(ntg0)), 4)
         poro_raw_mean = round(float(np.mean(poro0[act_mask_bool])) if act_mask_bool.any() else float(np.mean(poro0)), 4)
 
+        # Downsample REAL 2D structural top surface (from ZCORN or TOPS) into (ny, nx); None if absent
+        real_top_surface_m: list[float] | None = None
+        raw_surf_2d = deck_grid.get("cp_top_surface_2d")
+        if raw_surf_2d:
+            try:
+                surf_arr = np.asarray(raw_surf_2d, dtype=float) * l_fac
+                if surf_arr.shape == (ny0, nx0):
+                    surf_ds = np.empty((ny, nx), dtype=float)
+                    for ky in range(ny):
+                        y0, y1 = int(y_edges[ky]), max(int(y_edges[ky]) + 1, int(y_edges[ky + 1]))
+                        for kx in range(nx):
+                            x0, x1 = int(x_edges[kx]), max(int(x_edges[kx]) + 1, int(x_edges[kx + 1]))
+                            surf_ds[ky, kx] = float(np.mean(surf_arr[y0:y1, x0:x1]))
+                    real_top_surface_m = np.round(surf_ds.ravel(), 2).tolist()
+            except Exception:
+                real_top_surface_m = None
+
+        # Only REAL faults defined in deck FAULTS keyword (never fabricated!)
+        real_faults = [
+            {
+                "name": f["name"],
+                "i_range": [f["i1"], f["i2"]],
+                "j_range": [f["j1"], f["j2"]],
+                "k_range": [f["k1"], f["k2"]],
+                "face": f.get("face", "X"),
+                "segments": f.get("segment_count", 1),
+                "source": "deck_FAULTS",
+            }
+            for f in (deck.get("faults") or [])
+        ]
+
         return {
             "source": "eclipse_deck",
             "nx": nx,
@@ -204,6 +252,13 @@ def build_grid_model_from_ingested(
             "dy_m": max(2.0, dy_raw),
             "dz_m": max(1.0, dz_raw),
             "top_depth_m": max(300.0, tops_raw),
+            "top_surface_m": real_top_surface_m,
+            "has_real_structure": real_top_surface_m is not None,
+            "faults": real_faults,
+            "has_real_faults": len(real_faults) > 0,
+            "swof": deck.get("swof") or [],
+            "schedule_days": deck.get("schedule_days"),
+            "proxy_applicability": deck.get("proxy_applicability"),
             "actnum_frac": actnum_frac,
             "ntg_mean": ntg_mean,
             "poro_raw_mean": poro_raw_mean,
@@ -305,6 +360,19 @@ def build_grid_model_from_ingested(
         "dy_m": round(dy_m, 2),
         "dz_m": round(dz_m, 2),
         "top_depth_m": 2650.0,
+        "top_surface_m": None,
+        "has_real_structure": False,
+        "faults": [],
+        "has_real_faults": False,
+        "swof": [],
+        "schedule_days": None,
+        "proxy_applicability": {
+            "applicable": True,
+            "tier": "screening_simulator",
+            "recommended_engine": "screening_simulator",
+            "reasons": ["Calibrated 3D sector proxy generated from uploaded production history (no corner-point geomodel uploaded)"],
+            "unsupported_keywords": [],
+        },
         "actnum_frac": 1.0,
         "ntg_mean": 1.0,
         "poro_raw_mean": round(float(np.mean(poro)), 4),
@@ -397,23 +465,24 @@ def run_3d_simulation(
     if extra_wells:
         wells.extend([dict(w) for w in extra_wells])
 
-    rw = 0.11  # wellbore radius (m)
+    default_rw = 0.11  # default wellbore radius (m)
     well_entries: list[dict[str, Any]] = []
     for w in wells:
         wi_i = int(np.clip(w["i"], 0, nx - 1))
         wi_j = int(np.clip(w["j"], 0, ny - 1))
         k1 = int(np.clip(w.get("k1", 0), 0, nz - 1))
         k2 = int(np.clip(w.get("k2", nz - 1), k1, nz - 1))
+        rw_w = max(0.04, min(0.5, float(w.get("rw_m", default_rw))))
         is_inj = w["type"].upper() == "INJECTOR"
         bhp_bar = float(w.get("bhp_bar", 350.0 if is_inj else 110.0))
         bhp_bar *= bhp_scale_inj if is_inj else bhp_scale_prod
-        bhp_pa = max(25.0, min(600.0, bhp_bar)) * BAR_PA
+        bhp_pa = max(15.0, min(700.0, bhp_bar)) * BAR_PA
         cells = []
         wis = []
         for k in range(k1, k2 + 1):
             k_m2 = float(kx_si[k, wi_j, wi_i])
             ro = peaceman_ro_m(dx, dy, k_m2, k_m2)
-            wi_geom = 2.0 * math.pi * k_m2 * dz / max(math.log(ro / rw), 0.5)
+            wi_geom = 2.0 * math.pi * k_m2 * dz / max(math.log(ro / rw_w), 0.5)
             cells.append(idx3(k, wi_j, wi_i))
             wis.append(wi_geom)
         well_entries.append({
@@ -423,17 +492,58 @@ def run_3d_simulation(
             "j": wi_j,
             "k1": k1,
             "k2": k2,
+            "rw_m": rw_w,
             "bhp_pa": bhp_pa,
             "cells": np.array(cells, dtype=int),
             "wi": np.array(wis, dtype=float),
         })
 
-    # Relperm helper (Corey)
+    # Relperm helper: honor REAL deck SWOF table when present; fall back to Corey otherwise
+    swof_rows = grid.get("swof") or []
+    use_deck_swof = False
+    swof_sw = np.array([], dtype=float)
+    swof_krw = np.array([], dtype=float)
+    swof_kro = np.array([], dtype=float)
+    krw_max = 0.35
+    if len(swof_rows) >= 2:
+        try:
+            arr_s = np.asarray(swof_rows, dtype=float)
+            if arr_s.ndim == 2 and arr_s.shape[1] >= 3 and np.all(np.diff(arr_s[:, 0]) >= 0):
+                swof_sw = arr_s[:, 0]
+                swof_krw = np.clip(arr_s[:, 1], 0.0, 1.0)
+                swof_kro = np.clip(arr_s[:, 2], 0.0, 1.0)
+                krw_max = max(0.05, float(np.max(swof_krw)))
+                swc = max(0.01, min(0.6, float(swof_sw[0])))
+                # Infer Sor from highest Sw where kro > 1e-4
+                pos_kro = np.where(swof_kro <= 1e-4)[0]
+                if len(pos_kro) > 0:
+                    sor = max(0.01, min(0.55, float(1.0 - swof_sw[pos_kro[0]])))
+                use_deck_swof = True
+        except Exception:
+            use_deck_swof = False
+
+    relperm_source = "deck_SWOF" if use_deck_swof else "corey_default"
+
     def mobilities(sw_vec: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        if use_deck_swof:
+            krw = np.interp(sw_vec, swof_sw, swof_krw)
+            kro = np.interp(sw_vec, swof_sw, swof_kro)
+            return krw / mu_w, kro / mu_o
         se = np.clip((sw_vec - swc) / max(1.0 - swc - sor, 1e-6), 0.0, 1.0)
-        krw = 0.35 * (se ** 2)
+        krw = krw_max * (se ** 2)
         kro = 0.85 * ((1.0 - se) ** 2)
         return krw / mu_w, kro / mu_o
+
+    inj_mob = krw_max / mu_w
+    # Recompute OOIP with resolved SWOF swc if deck SWOF shifted Swc
+    ooip_sm3 = float(np.sum(pv) * (1.0 - swc) / boi)
+    wip_init_m3 = float(np.sum(pv) * swc)
+
+    # Optional facility constraints (§14.3, 0 = unconstrained)
+    oil_plateau_sm3d = max(0.0, float(assumptions.get("oil_plateau_sm3d", 0.0)))
+    max_liquid_sm3d = max(0.0, float(assumptions.get("max_liquid_sm3d", 0.0)))
+    max_winj_sm3d = max(0.0, float(assumptions.get("max_water_inj_sm3d", 0.0)))
+    facility_hit_steps = 0
 
     p = np.full(ncell, p_init_pa, dtype=float)
     sw = np.full(ncell, swc, dtype=float)
@@ -497,7 +607,7 @@ def run_3d_simulation(
         for we in well_entries:
             c = we["cells"]
             wi = we["wi"]
-            mob = lam_t[c] if we["type"] == "PRODUCER" else (0.35 / mu_w) * np.ones_like(c, dtype=float)
+            mob = lam_t[c] if we["type"] == "PRODUCER" else inj_mob * np.ones_like(c, dtype=float)
             coeff = wi * mob
             np.add.at(diag_extra, c, coeff)
             np.add.at(rhs, c, coeff * we["bhp_pa"])
@@ -506,11 +616,12 @@ def run_3d_simulation(
         p_new = spsolve(A, rhs)
         p_new = np.clip(p_new, 10.0 * BAR_PA, 800.0 * BAR_PA)
 
-        # Adaptive CFL-safe explicit saturation update (prevents overshoot & preserves mass balance)
+        # Adaptive CFL-safe explicit saturation update with INDEPENDENT per-phase mass accounting (§3.3)
         t_rem = dt_s
         step_oil_m3 = 0.0
         step_wat_m3 = 0.0
         step_winj_m3 = 0.0
+        step_hit_facility = False
         max_substeps = 250
         sub_count = 0
 
@@ -535,31 +646,56 @@ def run_3d_simulation(
             sub_oil_rate = 0.0
             sub_wat_rate = 0.0
             sub_winj_rate = 0.0
-            well_sub_oil: list[tuple[str, float, float, float]] = []
+            well_sub_fluxes: list[tuple[str, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
 
             for we in well_entries:
                 c = we["cells"]
                 wi = we["wi"]
                 dp_w = p_new[c] - we["bhp_pa"]
                 if we["type"] == "INJECTOR":
-                    q_inj = np.maximum(0.0, wi * (0.35 / mu_w) * (-dp_w))
-                    np.add.at(rate_w, c, q_inj)
-                    ri = float(np.sum(q_inj))
-                    sub_winj_rate += ri
-                    well_sub_oil.append((we["name"], 0.0, 0.0, ri))
+                    q_inj = np.maximum(0.0, wi * inj_mob * (-dp_w))
+                    sub_winj_rate += float(np.sum(q_inj))
+                    well_sub_fluxes.append((we["name"], c, np.zeros_like(q_inj), np.zeros_like(q_inj), q_inj))
                 else:
                     q_tot = np.maximum(0.0, wi * lt_s[c] * dp_w)
                     q_w = q_tot * fw_s[c]
                     q_o = q_tot * (1.0 - fw_s[c])
+                    sub_oil_rate += float(np.sum(q_o))
+                    sub_wat_rate += float(np.sum(q_w))
+                    well_sub_fluxes.append((we["name"], c, q_o, q_w, np.zeros_like(q_o)))
+
+            # Apply facility capacity constraints uniformly if configured (§14.3)
+            prod_scale = 1.0
+            inj_scale = 1.0
+            oil_sm3d_now = (sub_oil_rate / boi) * DAY_S
+            liq_sm3d_now = (sub_oil_rate / boi + sub_wat_rate) * DAY_S
+            winj_sm3d_now = sub_winj_rate * DAY_S
+            if oil_plateau_sm3d > 0 and oil_sm3d_now > oil_plateau_sm3d:
+                prod_scale = min(prod_scale, oil_plateau_sm3d / oil_sm3d_now)
+                step_hit_facility = True
+            if max_liquid_sm3d > 0 and liq_sm3d_now > max_liquid_sm3d:
+                prod_scale = min(prod_scale, max_liquid_sm3d / liq_sm3d_now)
+                step_hit_facility = True
+            if max_winj_sm3d > 0 and winj_sm3d_now > max_winj_sm3d:
+                inj_scale = min(inj_scale, max_winj_sm3d / winj_sm3d_now)
+                step_hit_facility = True
+
+            sub_oil_rate *= prod_scale
+            sub_wat_rate *= prod_scale
+            sub_winj_rate *= inj_scale
+            for _, c, q_o, q_w, q_inj in well_sub_fluxes:
+                if prod_scale != 1.0:
+                    q_o = q_o * prod_scale
+                    q_w = q_w * prod_scale
+                if inj_scale != 1.0:
+                    q_inj = q_inj * inj_scale
+                if np.any(q_inj):
+                    np.add.at(rate_w, c, q_inj)
+                if np.any(q_w) or np.any(q_o):
                     np.add.at(rate_w, c, -q_w)
                     np.add.at(rate_o, c, -q_o)
-                    ro = float(np.sum(q_o))
-                    rw_v = float(np.sum(q_w))
-                    sub_oil_rate += ro
-                    sub_wat_rate += rw_v
-                    well_sub_oil.append((we["name"], ro, rw_v, 0.0))
 
-            # CFL-safe dt_sub: cap both oil & water saturation change per cell <= 0.05
+            # CFL-safe dt_sub: cap both oil & water saturation change per cell <= 0.04
             pv_safe = np.maximum(pv, 1.0)
             dso_rate = rate_o / pv_safe
             dsw_rate = rate_w / pv_safe
@@ -567,37 +703,30 @@ def run_3d_simulation(
                 float(np.max(np.abs(dso_rate))) if len(dso_rate) else 0.0,
                 float(np.max(np.abs(dsw_rate))) if len(dsw_rate) else 0.0,
             )
-            dt_cfl = 0.05 / max(max_rate, 1e-18)
+            dt_cfl = 0.04 / max(max_rate, 1e-18)
             dt_sub = min(t_rem, dt_cfl)
             if sub_count == max_substeps:
-                # Never take an unstable multi-CFL jump; advance smoothly with remaining budget capped at 2*CFL
                 dt_sub = min(t_rem, max(dt_cfl * 2.0, t_rem / 4.0))
 
-            # Conservative oil saturation update + exact reservoir depletion accounting
+            # Independent saturation update & independent well-flux accounting (NO tautological scaling!)
             so_cur = 1.0 - sw
             so_next = np.clip(so_cur + dso_rate * dt_sub, sor, 1.0 - swc)
-            actual_oil_res_change = max(0.0, float(np.sum(pv * (so_cur - so_next))))
-            ideal_oil_res_prod = sub_oil_rate * dt_sub
-            scale = (
-                min(1.0, actual_oil_res_change / ideal_oil_res_prod)
-                if ideal_oil_res_prod > 1e-9
-                else 0.0
-            )
             sw = 1.0 - so_next
 
-            # Credit exact oil mass removed from reservoir pore volume (guarantees material balance)
-            step_oil_m3 += (ideal_oil_res_prod * scale) / boi
+            step_oil_m3 += (sub_oil_rate * dt_sub) / boi
             step_wat_m3 += sub_wat_rate * dt_sub
             step_winj_m3 += sub_winj_rate * dt_sub
-            for wname, ro, rw_v, ri in well_sub_oil:
-                well_totals[wname]["cum_oil_sm3"] += (ro * dt_sub * scale) / boi
-                well_totals[wname]["cum_water_sm3"] += rw_v * dt_sub
-                well_totals[wname]["cum_winj_sm3"] += ri * dt_sub
+            for wname, _, q_o, q_w, q_inj in well_sub_fluxes:
+                well_totals[wname]["cum_oil_sm3"] += (float(np.sum(q_o)) * prod_scale * dt_sub) / boi
+                well_totals[wname]["cum_water_sm3"] += float(np.sum(q_w)) * prod_scale * dt_sub
+                well_totals[wname]["cum_winj_sm3"] += float(np.sum(q_inj)) * inj_scale * dt_sub
 
             t_rem -= dt_sub
             if sub_count == max_substeps and t_rem > 1e-6:
-                # Re-normalize effective step duration if extremely stiff grid hit max_substeps
                 break
+
+        if step_hit_facility:
+            facility_hit_steps += 1
 
         p = p_new
         cum_oil_sm3 += step_oil_m3
@@ -633,10 +762,13 @@ def run_3d_simulation(
             ts_oil[1], ts_wat[1], ts_gas[1], ts_cond[1], ts_winj[1], ts_wct[1]
         )
 
-    # Material balance check: oil remaining in place + cumulative oil produced vs OOIP
+    # Independent per-phase material balance check (§3.3 / Phase 2.4)
     oip_end_sm3 = float(np.sum(pv * (1.0 - sw)) / boi)
+    wip_end_m3 = float(np.sum(pv * sw))
     mb_err = abs((oip_end_sm3 + cum_oil_sm3) - ooip_sm3) / max(ooip_sm3, 1.0)
-    rf = cum_oil_sm3 / max(ooip_sm3, 1.0)
+    water_mb_err = abs((wip_end_m3 + cum_wat_sm3 - cum_winj_sm3) - wip_init_m3) / max(wip_init_m3 + cum_winj_sm3, 1.0)
+    rf = min(1.0, cum_oil_sm3 / max(ooip_sm3, 1.0))
+    facility_constrained_pct = round(100.0 * facility_hit_steps / max(1, n_steps), 1)
 
     # Build conceptual 3D trajectories for viewport rendering
     well_3d: list[dict[str, Any]] = []
@@ -665,25 +797,20 @@ def run_3d_simulation(
 
     het = heterogeneity_metrics(permx)
 
-    # Structural top horizon (ny x nx) with realistic dipping anticline + 2 sealing/partially-sealing normal faults
-    yy_s, xx_s = np.meshgrid(np.linspace(-1.0, 1.0, ny), np.linspace(-1.0, 1.0, nx), indexing="ij")
+    # Phase 0.1 / P9: NEVER fabricate faults or synthetic anticline domes!
+    # Return top_surface_m ONLY if real TOPS/ZCORN exist in input; return faults ONLY from deck FAULTS.
     base_top = float(grid.get("top_depth_m", 2500.0))
-    # Gentle structural dome + regional dip + 2 realistic diagonal fault throws
-    f1_mask = (xx_s * 0.85 + yy_s * 0.45) > -0.18
-    f2_mask = (xx_s * 0.78 - yy_s * 0.35) > 0.34
-    dome_relief = -38.0 * np.exp(-0.85 * (xx_s**2 + yy_s**2)) + 18.0 * xx_s + 10.0 * yy_s
-    fault_throw = np.where(f1_mask, 16.0, 0.0) + np.where(f2_mask, 22.0, 0.0)
-    top_surface = np.round(base_top + dome_relief + fault_throw, 2)
-
-    faults = [
-        {"name": "F-North-Main", "throw_m": 16.0, "a": 0.85, "b": 0.45, "c": -0.18},
-        {"name": "F-East-Block", "throw_m": 22.0, "a": 0.78, "b": -0.35, "c": 0.34},
-    ]
+    top_surface_real = grid.get("top_surface_m")
+    has_real_structure = bool(grid.get("has_real_structure") and top_surface_real is not None)
+    real_faults = list(grid.get("faults") or [])
+    has_real_faults = len(real_faults) > 0
 
     return {
         "solver_tier": "screening_simulator",
-        "solver_name": "PetroFlow 3D TPFA-IMPES Finite-Volume Engine (SciPy Sparse)",
+        "solver_name": "PetroFlow 3D Screening Proxy (TPFA-IMPES, SciPy Sparse - not OPM Flow)",
+        "relperm_source": relperm_source,
         "opm_available": opm_flow_available(),
+        "proxy_applicability": grid.get("proxy_applicability"),
         "grid_meta": {
             "nx": nx,
             "ny": ny,
@@ -704,8 +831,10 @@ def run_3d_simulation(
             "goc_m": grid.get("goc_m"),
             "poro": np.round(poro.ravel(), 4).tolist(),
             "permx_md": np.round(permx.ravel(), 2).tolist(),
-            "top_surface_m": top_surface.ravel().tolist(),
-            "faults": faults,
+            "top_surface_m": top_surface_real,
+            "has_real_structure": has_real_structure,
+            "faults": real_faults,
+            "has_real_faults": has_real_faults,
         },
         "snapshots": snapshots,
         "wells": well_3d,
@@ -728,14 +857,56 @@ def run_3d_simulation(
             "peak_oil_rate_sm3d": round(max(ts_oil) if ts_oil else 0.0, 2),
             "peak_gas_rate_sm3d": round(max(ts_gas) if ts_gas else 0.0, 2),
             "peak_condensate_rate_sm3d": round(max(ts_cond) if ts_cond else 0.0, 2),
-            "final_pressure_bar": round(ts_press[-1] if ts_press else p_init_pa / BAR_PA, 2),
             "cum_water_sm3": round(cum_wat_sm3, 1),
             "cum_water_inj_sm3": round(cum_winj_sm3, 1),
             "recovery_factor": round(rf, 4),
             "final_water_cut": ts_wct[-1],
             "final_pressure_bar": ts_press[-1],
             "material_balance_error": round(mb_err, 5),
+            "water_balance_error": round(water_mb_err, 5),
+            "relperm_source": relperm_source,
+            "facility_constrained_pct": facility_constrained_pct,
             "vdp": het["vdp"],
             "lorenz": het["lorenz"],
         },
+    }
+
+
+def run_init_qc(grid: dict[str, Any], assumptions: dict[str, float]) -> dict[str, Any]:
+    """Phase 14.1 Initialization QC: verify t=0 FOIP vs static volumetrics and shut-in stability."""
+    nx, ny, nz = int(grid["nx"]), int(grid["ny"]), int(grid["nz"])
+    dx, dy, dz = float(grid["dx_m"]), float(grid["dy_m"]), float(grid["dz_m"])
+    poro = np.asarray(grid["poro"], dtype=float).reshape((nz, ny, nx))
+    swc = float(assumptions.get("swi", grid.get("swi", 0.22)))
+    boi = float(assumptions.get("bo_init", 1.25))
+
+    static_pv = float(np.sum(poro) * dx * dy * dz)
+    static_ooip_sm3 = static_pv * (1.0 - swc) / boi
+
+    # Shut-in 1-step stability test (all wells closed -> delta P and delta Sw must be ~0)
+    shutin_grid = dict(grid, wells=[])
+    shutin_sim = run_3d_simulation(shutin_grid, assumptions, years=0.1, n_steps=1, n_snapshots=2)
+    sim_ooip_sm3 = float(shutin_sim["metrics"]["ooip_sm3"])
+    foip_diff_pct = round(100.0 * abs(sim_ooip_sm3 - static_ooip_sm3) / max(static_ooip_sm3, 1.0), 3)
+
+    p0 = shutin_sim["timeseries"]["avg_pressure_bar"][0]
+    p1 = shutin_sim["timeseries"]["avg_pressure_bar"][-1]
+    shutin_dp_pct = round(100.0 * abs(p1 - p0) / max(abs(p0), 1.0), 4)
+    sw0 = np.asarray(shutin_sim["snapshots"][0]["sw"], dtype=float)
+    sw1 = np.asarray(shutin_sim["snapshots"][-1]["sw"], dtype=float)
+    shutin_dsw_max = round(float(np.max(np.abs(sw1 - sw0))) if len(sw0) else 0.0, 5)
+
+    passed = foip_diff_pct <= 2.0 and shutin_dp_pct <= 0.1 and shutin_dsw_max <= 0.005
+    return {
+        "passed": passed,
+        "static_ooip_sm3": round(static_ooip_sm3, 1),
+        "sim_t0_ooip_sm3": round(sim_ooip_sm3, 1),
+        "foip_diff_pct": foip_diff_pct,
+        "shutin_dp_pct": shutin_dp_pct,
+        "shutin_dsw_max": shutin_dsw_max,
+        "relperm_source": shutin_sim.get("relperm_source", "corey_default"),
+        "detail": (
+            f"Init QC {'PASS' if passed else 'WARN'}: FOIP diff {foip_diff_pct:.2f}% (<=2%), "
+            f"shut-in dP {shutin_dp_pct:.3f}% (<=0.1%), max dSw {shutin_dsw_max:.4f}"
+        ),
     }

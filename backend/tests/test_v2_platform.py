@@ -164,8 +164,8 @@ def test_e2e_excel_upload_simulation_copilot_exports():
     r = client.post(f"/api/v1/studies/{sid}/runs", json={"workflow": "full_fdp"})
     assert r.status_code == 200
 
-    # Wait for background completion (fast ~1-2s)
-    for _ in range(40):
+    # Wait for background completion (includes Init QC, ES-MDA + Recovery, Base Sim, Equal-Budget Opt, 8-Member Ensemble & Tornado)
+    for _ in range(120):
         st = client.get(f"/api/v1/studies/{sid}").json()["study"]
         if st["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS", "FAILED"):
             break

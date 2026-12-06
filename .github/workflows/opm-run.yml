@@ -1,0 +1,43 @@
+name: opm-run
+on:
+  workflow_dispatch:
+    inputs:
+      case_path:
+        description: "Path to ECLIPSE .DATA file inside repository"
+        required: true
+        type: string
+      run_id:
+        description: "Unique PetroFlow run ID"
+        required: true
+        type: string
+
+run-name: "opm-${{ inputs.run_id }}"
+
+jobs:
+  flow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OPM Flow (Ubuntu 24.04 PPA)
+        run: |
+          sudo apt-add-repository -y ppa:opm/ppa
+          sudo apt-get update
+          sudo apt-get install -y libopm-simulators-bin
+          flow --version
+      - name: Run OPM Flow Simulation
+        run: |
+          mkdir -p "out/${{ inputs.run_id }}"
+          cp -r "$(dirname '${{ inputs.case_path }}')"/. "out/${{ inputs.run_id }}/"
+          cd "out/${{ inputs.run_id }}"
+          flow "$(basename '${{ inputs.case_path }}')" --output-dir=OUT || echo "flow exit code $?"
+      - name: Upload OPM Summary & Log Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: "opm-${{ inputs.run_id }}"
+          path: |
+            out/${{ inputs.run_id }}/OUT/*.SMSPEC
+            out/${{ inputs.run_id }}/OUT/*.UNSMRY
+            out/${{ inputs.run_id }}/OUT/*.PRT
+            out/${{ inputs.run_id }}/OUT/*.DBG
+          retention-days: 7

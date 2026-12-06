@@ -135,7 +135,7 @@ def vogel_ipr_curve(
 
 
 def peaceman_ro_m(dx: float, dy: float, kx: float, ky: float) -> float:
-    r = max(ky / max(kx, 1e-12), 1e-6)
+    r = max(ky / max(kx, 1e-30), 1e-6)
     num = 0.28 * math.sqrt(math.sqrt(r) * dx * dx + math.sqrt(1.0 / r) * dy * dy)
     den = (r ** 0.25) + ((1.0 / r) ** 0.25)
     return num / den

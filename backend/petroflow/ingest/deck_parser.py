@@ -132,11 +132,13 @@ def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
     zcorn_raw: list[float] | None = None
     swof_tables: list[list[list[float]]] = []
     swof_rows: list[list[float]] = []
+    deck_faults: dict[str, dict[str, Any]] = {}
+    tstep_days_total: float = 0.0
 
     visited: set[Path] = set()
 
     def walk_file(fpath: Path, depth: int = 0) -> None:
-        nonlocal unit_system, explicit_unit, dims, equil, density, coord_raw, zcorn_raw
+        nonlocal unit_system, explicit_unit, dims, equil, density, coord_raw, zcorn_raw, tstep_days_total
         if depth > 12:
             issues.append({
                 "severity": "ERROR",
@@ -327,6 +329,14 @@ def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
                 for rec in recs:
                     if len(rec) >= 5:
                         try:
+                            rw_val = None
+                            if len(rec) >= 9 and rec[8] not in ("1*", "*"):
+                                try:
+                                    diam = float(rec[8])
+                                    if diam > 0:
+                                        rw_val = diam * 0.5
+                                except ValueError:
+                                    pass
                             compdat.append({
                                 "well": rec[0],
                                 "i": int(float(rec[1])) if rec[1] != "1*" else wells.get(rec[0], {}).get("i", 1),
@@ -334,9 +344,44 @@ def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
                                 "k1": int(float(rec[3])),
                                 "k2": int(float(rec[4])),
                                 "status": rec[5] if len(rec) > 5 else "OPEN",
+                                "rw_raw": rw_val,
                             })
                         except ValueError:
                             pass
+                continue
+
+            if kw == "FAULTS":
+                keywords_found.add(kw)
+                recs, i = _read_records_after_keyword(lines, i)
+                for rec in recs:
+                    if len(rec) >= 7:
+                        fname = rec[0].strip("'\"")
+                        try:
+                            i1, i2 = int(float(rec[1])), int(float(rec[2]))
+                            j1, j2 = int(float(rec[3])), int(float(rec[4]))
+                            k1, k2 = int(float(rec[5])), int(float(rec[6]))
+                            face = rec[7].strip("'\"") if len(rec) > 7 else "X"
+                            if fname not in deck_faults:
+                                deck_faults[fname] = {
+                                    "name": fname,
+                                    "i1": i1, "i2": i2, "j1": j1, "j2": j2, "k1": k1, "k2": k2,
+                                    "face": face, "segment_count": 1, "source": "deck_FAULTS",
+                                }
+                            else:
+                                df = deck_faults[fname]
+                                df["i1"] = min(df["i1"], i1); df["i2"] = max(df["i2"], i2)
+                                df["j1"] = min(df["j1"], j1); df["j2"] = max(df["j2"], j2)
+                                df["k1"] = min(df["k1"], k1); df["k2"] = max(df["k2"], k2)
+                                df["segment_count"] += 1
+                        except ValueError:
+                            pass
+                continue
+
+            if kw == "TSTEP":
+                keywords_found.add(kw)
+                vals, i = _read_single_array(lines, i, max_items=5000)
+                if vals:
+                    tstep_days_total += float(sum(v for v in vals if v > 0))
                 continue
 
             if kw == "WCONPROD":
@@ -430,11 +475,12 @@ def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
     nx, ny, nz = dims if dims else (0, 0, 0)
     total_cells = nx * ny * nz
 
-    # Extract true corner-point geometry (dx, dy, dz, top depth, and EQUIL oil-zone mask) if COORD/ZCORN exist
+    # Extract true corner-point geometry (dx, dy, dz, top depth, real 2D top surface, and EQUIL oil-zone mask)
     cp_dx: float | None = None
     cp_dy: float | None = None
     cp_dz: float | None = None
     cp_top_depth: float | None = None
+    cp_top_surface_2d: list[list[float]] | None = None
     cp_oil_mask: list[float] | None = None
     if nx > 0 and ny > 0 and nz > 0:
         try:
@@ -454,6 +500,9 @@ def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
                 za = np.asarray(zcorn_raw[:need_zcorn], dtype=float).reshape((2 * nz, 2 * ny, 2 * nx))
                 z_mid = 0.5 * (za[1::2, :, :] + za[0::2, :, :]).reshape((nz, ny, 2, nx, 2)).mean(axis=(2, 4))
                 dz_cell = np.abs(za[1::2, :, :] - za[0::2, :, :]).reshape((nz, ny, 2, nx, 2)).mean(axis=(2, 4))
+                # Real top horizon depth (layer 0 top face) from ZCORN
+                z_top_l0 = za[0, :, :].reshape((ny, 2, nx, 2)).mean(axis=(1, 3))
+                cp_top_surface_2d = np.round(z_top_l0, 2).tolist()
                 act_raw = arrays.get("ACTNUM")
                 act_mask = (
                     np.asarray(act_raw[:total_cells], dtype=float).reshape((nz, ny, nx)) > 0
@@ -482,18 +531,47 @@ def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
                         cp_oil_mask = dz_weight.ravel().tolist()
                 else:
                     cp_oil_mask = dz_weight.ravel().tolist()
+            elif arrays.get("TOPS") and len(arrays["TOPS"]) >= nx * ny:
+                tops_l0 = np.asarray(arrays["TOPS"][: nx * ny], dtype=float).reshape((ny, nx))
+                cp_top_surface_2d = np.round(tops_l0, 2).tolist()
         except Exception:
             pass
+
+    # Honest Proxy Applicability assessment (§14.4)
+    unsupported_found = sorted(
+        kw for kw in keywords_found
+        if kw in {"PVTO", "PVTG", "PVDG", "SGOF", "SOF3", "AQUCT", "AQUFETP", "VFPPROD", "VFPINJ", "ACTIONX", "DUALPORO", "ROCKTAB", "GCONPROD", "GCONINJE", "MULTFLT", "WCONHIST"}
+    )
+    proxy_reasons: list[str] = []
+    if "GAS" in keywords_found or any(w.get("fluid", "").upper() == "GAS" for w in wells.values()):
+        proxy_reasons.append("3-phase free gas / gas injection present (screening proxy solves 2-phase oil-water + constant GOR; use OPM Flow for 3-phase accuracy)")
+    if any(k in keywords_found for k in ("PVTO", "PVTG", "PVDG")):
+        proxy_reasons.append("Pressure-dependent live PVT tables (PVTO/PVTG/PVDG) present (proxy uses constant Bo/viscosity; OPM Flow honors full PVT)")
+    if total_cells > 4096:
+        proxy_reasons.append(f"Fine grid has {total_cells:,} cells (upscaled to <=4,096 blocks in screening proxy; use OPM Flow for full corner-point grid)")
+    if deck_faults:
+        proxy_reasons.append(f"{len(deck_faults)} structural faults defined in deck (visualized from deck FAULTS; fault transmissibility multipliers require OPM Flow)")
+    proxy_app = {
+        "applicable": len([r for r in proxy_reasons if "3-phase" in r]) == 0,
+        "tier": "screening_simulator",
+        "recommended_engine": "opm_flow" if proxy_reasons else "screening_simulator",
+        "reasons": proxy_reasons,
+        "unsupported_keywords": unsupported_found,
+    }
 
     return {
         "deck_file": str(deck_path.relative_to(sandbox_root)).replace("\\", "/"),
         "unit_system": unit_system,
         "sections_found": sorted(sections_found),
         "sections_missing": [s for s in REQUIRED_SECTIONS if s not in sections_found],
+        "keywords_found": sorted(keywords_found),
         "included_files": included_files,
         "missing_files": missing_files,
         "issues": issues,
         "is_complete": not has_errors and len(missing_files) == 0,
+        "schedule_days": round(tstep_days_total, 1) if tstep_days_total > 0 else None,
+        "proxy_applicability": proxy_app,
+        "faults": list(deck_faults.values()),
         "grid": {
             "nx": nx,
             "ny": ny,
@@ -505,6 +583,7 @@ def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
             "cp_dy": cp_dy,
             "cp_dz": cp_dz,
             "cp_top_depth": cp_top_depth,
+            "cp_top_surface_2d": cp_top_surface_2d,
             "cp_oil_mask": cp_oil_mask,
             "arrays": arrays,
         },

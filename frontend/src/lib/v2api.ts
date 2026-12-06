@@ -17,10 +17,14 @@ export interface PublicDataset {
 
 export interface StudySummary {
   solver_tier?: string;
+  hm_status?: string;
+  init_qc_passed?: boolean;
   ooip_sm3?: number;
   recovery_factor?: number;
   final_water_cut?: number;
   npv_mmusd?: number;
+  base_npv_mmusd?: number;
+  delta_npv_vs_base_mmusd?: number;
   irr_pct?: number | null;
   breakeven_usd_bbl?: number | null;
   p90_npv_mmusd?: number;
@@ -168,8 +172,10 @@ export interface GridPayload {
     goc_m?: number | null;
     poro: number[];
     permx_md: number[];
-    top_surface_m?: number[];
-    faults?: { name: string; throw_m: number; a: number; b: number; c: number }[];
+    top_surface_m?: number[] | null;
+    has_real_structure?: boolean;
+    faults?: { name: string; throw_m: number; a: number; b: number; c: number; face?: string; segments?: number; source?: string }[];
+    has_real_faults?: boolean;
   };
   wells: {
     name: string;
@@ -576,25 +582,55 @@ export const api = {
     req<{ study: StudyRecord; runs: RunRecord[]; approvals: ApprovalRecord[] }>(`/api/v1/studies/${id}`),
   deleteStudy: (id: string) => req<{ status: string }>(`/api/v1/studies/${id}`, { method: 'DELETE' }),
   uploadFiles: async (id: string, files: FileList | File[]) => {
-    const fd = new FormData();
-    Array.from(files).forEach((f) => fd.append('files', f));
+    const fileArr = Array.from(files);
+    const totalBytes = fileArr.reduce((acc, f) => acc + (f.size || 0), 0);
     const direct = getDirectBackendUrl();
-    const res = await fetch(`${direct}/api/v1/studies/${id}/files`, {
-      method: 'POST',
-      credentials: 'include',
-      body: fd,
-    });
-    if (!res.ok) {
-      let msg = `HTTP ${res.status}`;
+    const proxyUrl = `${API_BASE}/api/v1/studies/${id}/files`;
+    const directUrl = direct ? `${direct}/api/v1/studies/${id}/files` : proxyUrl;
+    // Prefer same-origin Next.js proxy for <= 4 MB uploads (eliminates cross-origin CORS preflight failures);
+    // use direct backend URL for > 4 MB payloads to avoid Vercel's 4.5 MB proxy body limit, with automatic fallback.
+    const urls =
+      totalBytes <= 4 * 1024 * 1024
+        ? proxyUrl === directUrl
+          ? [proxyUrl]
+          : [proxyUrl, directUrl]
+        : proxyUrl === directUrl
+          ? [directUrl]
+          : [directUrl, proxyUrl];
+
+    let lastErr: unknown = null;
+    for (const url of urls) {
+      const fd = new FormData();
+      fileArr.forEach((f) => fd.append('files', f));
       try {
-        const body = await res.json();
-        if (body?.detail) msg = String(body.detail);
-      } catch {
-        // ignore
+        const res = await fetch(url, {
+          method: 'POST',
+          credentials: 'include',
+          body: fd,
+        });
+        if (!res.ok) {
+          let msg = `HTTP ${res.status}`;
+          try {
+            const body = await res.json();
+            if (body?.detail) msg = String(body.detail);
+          } catch {
+            // ignore
+          }
+          throw new Error(msg);
+        }
+        return (await res.json()) as { uploaded: StudyFile[]; qc: QCReport; study: StudyRecord };
+      } catch (err) {
+        lastErr = err;
+        // Only retry alternate route on network-level fetch failures (TypeError: Failed to fetch)
+        if (!(err instanceof TypeError)) {
+          throw err;
+        }
       }
-      throw new Error(msg);
     }
-    return res.json() as Promise<{ uploaded: StudyFile[]; qc: QCReport; study: StudyRecord }>;
+    throw new Error(
+      `Upload connection interrupted (${lastErr instanceof Error ? lastErr.message : 'network error'}). ` +
+        'Ensure the backend is awake/running and retry.'
+    );
   },
   updateAssumptions: (id: string, updates: { key: string; value: number; approved: boolean }[]) =>
     req<{ assumptions: AssumptionItem[] }>(`/api/v1/studies/${id}/assumptions`, {
@@ -745,6 +781,16 @@ export const api = {
   testAIConnection: () => req<AITestResult>('/api/v1/ai/test', { method: 'POST' }),
   getEvals: () => req<{ eval_run: EvalRunRecord }>('/api/v1/ai/evals'),
   runEvals: () => req<{ eval_run: EvalRunRecord }>('/api/v1/ai/evals/run', { method: 'POST' }),
+  getValidation: (refresh = false) =>
+    req<{ validation: { status: string; passed_count: number; total_checks: number; engine_tier: string; note: string; checks: { id: string; name: string; passed: boolean; measured: string; reference: string; error_pct: number; tolerance: string; source: string }[] } }>(
+      `/api/v1/validation${refresh ? '?refresh=true' : ''}`
+    ),
+  runHistoryMatch: (studyId: string, opts?: { n_ensemble?: number; n_assim?: number; seed?: number }) =>
+    reqDirect<{ history_match: Record<string, any> }>(`/api/v1/studies/${studyId}/history-match`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opts || { n_ensemble: 14, n_assim: 4, seed: 42 }),
+    }),
 };
 
 // Unit display converters (backend canonical: sm3, sm3/d, bar, mmusd)

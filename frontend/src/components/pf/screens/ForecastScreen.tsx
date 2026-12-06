@@ -40,6 +40,12 @@ export function ForecastScreen() {
     return fallback.months.map((_, i) => fallback.p50[i] ?? fallback.historyPoints[i]?.[1] ?? 15000);
   }, [ts, unitMode, fallback]);
 
+  const baseOilRateSeries: number[] | null = useMemo(() => {
+    const bts = baseSim?.timeseries?.oil_rate_sm3d;
+    if (bts?.length && baseSim !== optSim) return bts.map((v: number) => fmtRate(v, unitMode).val);
+    return null;
+  }, [baseSim, optSim, unitMode]);
+
   const condRateSeries: number[] | null = useMemo(() => {
     const raw = (ts as Record<string, number[] | undefined> | undefined)?.condensate_rate_sm3d;
     if (raw?.length) return raw.map((v: number) => fmtRate(v, unitMode).val);
@@ -77,8 +83,18 @@ export function ForecastScreen() {
 
   const oilOpt: EChartsOption = useMemo(() => {
     const series: any[] = [
-      { name: `Oil (${rateUnit})`, type: 'line', data: oilRateSeries, smooth: true, symbol: 'none', lineStyle: { color: pal.flow, width: 2.2 }, areaStyle: { color: pal.bandFill } },
+      { name: `Optimized FDP (${rateUnit})`, type: 'line', data: oilRateSeries, smooth: true, symbol: 'none', lineStyle: { color: pal.flow, width: 2.2 }, areaStyle: { color: pal.bandFill } },
     ];
+    if (baseOilRateSeries && baseOilRateSeries.length > 0) {
+      series.push({
+        name: `Base / No Further Action`,
+        type: 'line',
+        data: baseOilRateSeries,
+        smooth: true,
+        symbol: 'none',
+        lineStyle: { color: pal.slate, width: 1.6, type: 'dashed' },
+      });
+    }
     if (condRateSeries && condRateSeries.some((v) => v > 0)) {
       series.push({ name: `Condensate (${rateUnit})`, type: 'line', data: condRateSeries, smooth: true, symbol: 'none', lineStyle: { color: pal.gas, width: 1.7, type: 'dashed' } });
     }
@@ -92,7 +108,7 @@ export function ForecastScreen() {
       dataZoom: [{ type: 'inside' }],
       series,
     };
-  }, [xLabels, oilRateSeries, condRateSeries, rateUnit, pal]);
+  }, [xLabels, oilRateSeries, baseOilRateSeries, condRateSeries, rateUnit, pal]);
 
   const cumOpt: EChartsOption = useMemo(
     () => ({
