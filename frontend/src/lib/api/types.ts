@@ -95,8 +95,8 @@ export const StudyViewSchema = z
       .passthrough()
       .nullable()
       .optional(),
-    doe_runs: z.array(z.record(z.unknown())).optional(),
-    report: z.record(z.unknown()).nullable().optional(),
+    doe_runs: z.array(z.record(z.string(), z.unknown())).optional(),
+    report: z.record(z.string(), z.unknown()).nullable().optional(),
   })
   .passthrough();
 

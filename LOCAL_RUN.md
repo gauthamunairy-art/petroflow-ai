@@ -1,98 +1,42 @@
-# PetroFlow AI — Local Run & Test Instructions
+# Running PetroFlow AI v2 Locally
 
-## Overview
-PetroFlow is an agentic web platform for upstream oil & gas Field Development Planning. Backend = FastAPI + LangGraph state machine (INTAKE→AUDIT→DOE→SURROGATE→OPTIMIZATION→CRITIC→REPORTING→COMPLETED). Frontend = Next.js 15 (shadcn/ui, Three.js, echarts). All AI calls proxy through the FastAPI/NIM gateway — `NVIDIA_API_KEY` is never exposed to the browser.
-
----
-
-## 1. Backend — run locally
-
-From `C:\Users\gauth\Documents\Project_002\backend`:
-
-```bash
-# Copy env template (fill in your NVIDIA_API_KEY — NEVER commit .env)
-cp .env.example .env
-# edit .env and set NVIDIA_API_KEY=your-nvapi-key
-
-# Install deps (if not already installed)
-pip install -e .
-
-# Run the API (port 8000)
-uvicorn app.main:app --reload --port 8000
+## 1. Real Public Oil & Gas Datasets (Already Downloaded)
+All real public benchmarks (`Equinor Volve Excel`, `OPM SPE1`, `OPM SPE9`, `OPM Norne`, and `Volve LAS well logs`) are downloaded under `datasets/` and verified via SHA-256 in `datasets/manifest.json`.
+To re-verify or re-download at any time:
+```powershell
+python scripts/fetch_datasets.py
 ```
 
-Endpoints:
-- `GET http://localhost:8000/healthz`
-- `POST http://localhost:8000/studies` (upload a `.DATA` deck or `.zip` of deck + includes)
-- `GET http://localhost:8000/studies/{id}`
-- `GET http://localhost:8000/studies/{id}/events` (SSE telemetry stream)
-
-Docker alternative: `docker-compose up` from the project root (needs `NVIDIA_API_KEY` in env).
-
----
-
-## 2. Frontend — run locally
-
-From `C:\Users\gauth\Documents\Project_002\frontend`:
-
-```bash
-npm install
-npm run dev        # connects to http://localhost:8000
-```
-
-The frontend calls the backend API only; it never reads `NVIDIA_API_KEY`.
-
----
-
-## 3. Run the test suite
-
-From `C:\Users\gauth\Documents\Project_002\backend`:
-
-```bash
-# Full suite
-python -m pytest -p no:cacheprovider --tb=short
-
-# Individual modules
-python -m pytest tests/test_archive_security.py tests/test_intake_audit.py tests/test_economics.py tests/test_physics_guardrails.py tests/test_e2e_spe1_pipeline.py -p no:cacheprovider --tb=short
-```
-
-Expected results:
-| Module | Status |
-|---|---|
-| test_archive_security.py | 7/7 PASS |
-| test_intake_audit.py | 5/5 PASS |
-| test_economics.py | 6/6 PASS |
-| test_physics_guardrails.py | 5/5 PASS |
-| test_e2e_spe1_pipeline.py | 1/1 PASS (COMPLETED, valid p50_npv, top3>=1, zero violations) |
-| test_nim_rate_limiter.py | hangs — pre-existing `asyncio.run()` nesting conflict in sync tests, NOT caused by current changes |
-
-Frontend checks (from `frontend/`):
-```bash
-npx tsc --noEmit   # zero errors
-npm run build       # 4/4 static pages
-```
-
----
-
-## 4. Live E2E smoke test (HTTP + SSE)
-
-```bash
-# 1. Start backend: uvicorn app.main:app --reload --port 8000
-# 2. In another terminal, from project root:
+## 2. Start the Hardened FastAPI Backend (Port 8000)
+```powershell
 cd backend
-curl -s -X POST http://localhost:8000/studies -F "file=@spe1_deck.zip"   # zip contains spe1.DATA + props.inc
-# returns {"study_id":"...","status":"INTAKE"}
-# 3. Poll: curl http://localhost:8000/studies/{study_id}   -> status COMPLETED
-# 4. Stream: curl -N http://localhost:8000/studies/{study_id}/events   -> SSE status events
+$env:PYTHONPATH = "."
+.\.venv\Scripts\python.exe -m uvicorn petroflow.api.app:app --host 127.0.0.1 --port 8000
+```
+- API Docs: `http://127.0.0.1:8000/api/docs`
+- Health / NIM Quota: `http://127.0.0.1:8000/api/v1/system/health`
+- Run backend test suite:
+```powershell
+cd backend
+$env:PYTHONPATH = "."
+.\.venv\Scripts\python.exe -m pytest tests/test_v2_platform.py -v
 ```
 
-Verified outcome on a spe1-like deck: status=COMPLETED, violations=[], top3=3, p50_npv=202206581.83, best_npv=218428113.90.
+## 3. Start the Modern 3D WebGL Frontend (Port 3000)
+In a second terminal:
+```powershell
+cd frontend
+npm run dev
+```
+Or run the verified production build:
+```powershell
+cd frontend
+npm run start
+```
+Open **`http://localhost:3000`** in your browser.
 
----
-
-## Security constraints (read before running)
-- `NVIDIA_API_KEY` must never be committed to any file (`.env` is local-only).
-- Never expose `NVIDIA_API_KEY` to the frontend — all AI calls proxy through FastAPI/NimGateway.
-- Zip-slip, path-traversal, symlink, and size-bomb prevention are enforced in `archive_security.py`.
-- No `shell=True` for subprocess (OPM Flow runs via safe arg-list execution).
-- OPM Flow / GPU / Redis are likely absent locally → the backend degrades gracefully to in-process synthetic OPM fallback with clear errors.
+### Quickstart in the UI
+1. Click **Load & Run** on **Equinor Volve Field (Excel)**, **SPE9 Waterflood (26 Wells)**, **SPE1**, or **Norne** — or click **+ New Study** to drop your own `.xlsx`, `.xls`, `.csv`, `.DATA`, `.INC`, `.GRDECL`, `.zip`, `.las`, or `.pdf` files.
+2. Explore the **3D Workstation** (interactive Three.js `InstancedMesh` grid, Viridis/Turbo colormaps, `K`-layer slice, timestep playback, wellbore pipes).
+3. Switch tabs for **Subsurface Physics** (Buckley-Leverett + Welge, Vogel IPR, Arps Hyperbolic Decline, Tornado Sensitivity), **Well Placement & FDP** (SPE-PRMS P90/P50/P10, Scenario Comparison, Ranked Infill Sweet-Spots, CRM), **QC & Approvals**, and **DAG & Exports** (`.INC` Schedule Patch, PDF Decision Brief, CSV, `study_manifest.json`).
+4. Click **What-If Copilot** in the top bar to ask live sensitivity questions (e.g., *"What if oil drops to $55/bbl?"*).

@@ -1,50 +1,166 @@
+@import '../styles/tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  color-scheme: dark;
-  --bg-canvas: #070B12;
-  --bg-panel: #0F1623;
-  --bg-hud: rgba(15, 23, 42, 0.84);
-  --border-subtle: rgba(148, 163, 184, 0.14);
-  --text-primary: #F8FAFC;
-  --text-secondary: #94A3B8;
-  --text-muted: #64748B;
+@layer base {
+  html {
+    background-color: var(--c-basin);
+    color: var(--c-ink);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--c-basin);
+    color: var(--c-ink);
+    overflow-x: hidden;
+    transition: background-color var(--dur-base) var(--ease-std),
+      color var(--dur-base) var(--ease-std);
+  }
+
+  /* Tabular numerals for every engineering readout */
+  .tabular-nums,
+  td,
+  th {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Accessible visible focus rings in both themes */
+  :focus-visible {
+    outline: 2px solid var(--c-gold);
+    outline-offset: 2px;
+  }
 }
 
-html, body {
-  background-color: var(--bg-canvas);
-  color: var(--text-primary);
-  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
-  -webkit-font-smoothing: antialiased;
+/* Signature breathing status pulse */
+@keyframes pf-breathe {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(242, 201, 76, 0.42);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+    box-shadow: 0 0 0 6px rgba(242, 201, 76, 0);
+  }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+.pf-breathe {
+  animation: pf-breathe 2.2s var(--ease-std) infinite;
 }
 
-/* Tier visual patterns (never color alone) */
-.tier-hatched {
-  background-image: repeating-linear-gradient(
-    -45deg,
-    rgba(245, 158, 11, 0.08),
-    rgba(245, 158, 11, 0.08) 4px,
-    transparent 4px,
-    transparent 8px
+/* Drifting strata skeleton shimmer */
+@keyframes pf-strata-drift {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.pf-strata-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--c-raised) 0%,
+    var(--c-hover) 50%,
+    var(--c-raised) 100%
   );
+  background-size: 200% 100%;
+  animation: pf-strata-drift 2.4s linear infinite;
 }
 
-/* WCAG 2.2 AA visible focus */
-:focus-visible {
-  outline: 2px solid #38BDF8;
-  outline-offset: 2px;
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
 }
 
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--c-line-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--c-slate);
+}
+
+/* Reusable semantic utility classes */
+.pf-card {
+  background-color: var(--c-panel);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-panel);
+  transition: border-color var(--dur-quick) var(--ease-std),
+    background-color var(--dur-base) var(--ease-std);
+}
+
+.pf-glass {
+  background-color: var(--c-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--c-glass-border);
+  box-shadow: var(--shadow-float);
+}
+
+.pf-glass-dark {
+  background-color: rgba(12, 12, 15, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(242, 226, 170, 0.16);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+  color: #F2F4F8;
+}
+
+.pf-btn-primary {
+  background-color: var(--c-flow);
+  color: var(--c-on-flow);
+  border-radius: var(--r-pill);
+  font-weight: 600;
+  transition: filter var(--dur-quick) var(--ease-std),
+    transform var(--dur-instant) var(--ease-std),
+    box-shadow var(--dur-quick) var(--ease-std);
+}
+
+.pf-btn-primary:hover {
+  filter: brightness(1.06);
+  box-shadow: var(--glow-cta);
+}
+
+.pf-btn-primary:active {
+  transform: scale(0.985);
+}
+
+.pf-btn-secondary {
+  background-color: var(--c-panel);
+  color: var(--c-ink);
+  border: 1px solid var(--c-line-strong);
+  border-radius: var(--r-pill);
+  font-weight: 500;
+  transition: border-color var(--dur-quick) var(--ease-std),
+    background-color var(--dur-quick) var(--ease-std);
+}
+
+.pf-btn-secondary:hover {
+  border-color: var(--c-flow);
+  background-color: var(--c-raised);
+}
+
+/* Respect prefers-reduced-motion */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

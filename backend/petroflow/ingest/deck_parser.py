@@ -1,0 +1,437 @@
+"""Deterministic ECLIPSE / OPM .DATA / .INC / .GRDECL parser, INCLUDE walker, and QC auditor.
+
+Security:
+- Rejects PYACTION / external command execution keywords.
+- Confines every INCLUDE path strictly inside the study sandbox (no .., no absolute paths, no symlinks).
+- Handles two-line INCLUDE records, comments (--), repeat syntax (N*val), and FIELD/METRIC/LAB units.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from petroflow.core.provenance import PetroFlowError
+from petroflow.core.security import confine_path
+
+SECTIONS = ("RUNSPEC", "GRID", "EDIT", "PROPS", "REGIONS", "SOLUTION", "SUMMARY", "SCHEDULE")
+FORBIDDEN_KEYWORDS = {"PYACTION", "EXTRAPMS"}
+REQUIRED_SECTIONS = ("RUNSPEC", "GRID", "PROPS", "SOLUTION", "SCHEDULE")
+REPEAT_RE = re.compile(r"^(\d+)\*(.+)$")
+
+
+def strip_comment(line: str) -> str:
+    idx = line.find("--")
+    return line[:idx] if idx >= 0 else line
+
+
+def expand_numeric_tokens(tokens: list[str], max_items: int = 500_000) -> list[float]:
+    out: list[float] = []
+    for tok in tokens:
+        t = tok.strip().strip("'\"")
+        if not t or t == "/":
+            break
+        m = REPEAT_RE.match(t)
+        if m:
+            cnt = min(int(m.group(1)), max_items - len(out))
+            val = float(m.group(2).replace("D", "E").replace("d", "e"))
+            out.extend([val] * max(0, cnt))
+        else:
+            try:
+                out.append(float(t.replace("D", "E").replace("d", "e")))
+            except ValueError:
+                pass
+        if len(out) >= max_items:
+            break
+    return out
+
+
+def _read_records_after_keyword(lines: list[str], start_idx: int) -> tuple[list[list[str]], int]:
+    """Read slash-terminated records until an empty slash record or next keyword."""
+    records: list[list[str]] = []
+    cur: list[str] = []
+    i = start_idx
+    while i < len(lines):
+        raw = strip_comment(lines[i]).strip()
+        i += 1
+        if not raw:
+            continue
+        if raw == "/":
+            if cur:
+                records.append(cur)
+                cur = []
+            else:
+                break
+            continue
+        # Stop if this looks like a new uppercase ECLIPSE keyword and we aren't mid-record
+        if not cur and re.match(r"^[A-Z][A-Z0-9_]{1,15}$", raw) and raw not in ("YES", "NO", "OPEN", "SHUT", "STOP", "OIL", "GAS", "WATER", "RATE", "BHP", "ORAT", "WRAT", "GRAT", "LRAT", "RESV"):
+            i -= 1
+            break
+        parts = re.findall(r"'[^']*'|\"[^\"]*\"|/|[^\s]+", raw)
+        for p in parts:
+            if p == "/":
+                if cur:
+                    records.append(cur)
+                    cur = []
+                else:
+                    return records, i
+            else:
+                cur.append(p.strip("'\""))
+    if cur:
+        records.append(cur)
+    return records, i
+
+
+def _read_single_array(lines: list[str], start_idx: int, max_items: int = 500_000) -> tuple[list[float], int]:
+    tokens: list[str] = []
+    i = start_idx
+    while i < len(lines):
+        raw = strip_comment(lines[i]).strip()
+        i += 1
+        if not raw:
+            continue
+        parts = raw.split()
+        done = False
+        for p in parts:
+            if p == "/" or p.endswith("/"):
+                if p != "/":
+                    tokens.append(p[:-1])
+                done = True
+                break
+            tokens.append(p)
+        if done:
+            break
+    return expand_numeric_tokens(tokens, max_items=max_items), i
+
+
+def parse_deck(deck_path: Path, sandbox_root: Path) -> dict[str, Any]:
+    """Parse a .DATA deck and recursively walk all INCLUDE files inside sandbox_root."""
+    deck_path = deck_path.resolve()
+    sandbox_root = sandbox_root.resolve()
+
+    issues: list[dict[str, Any]] = []
+    missing_files: list[dict[str, Any]] = []
+    included_files: list[str] = []
+    sections_found: set[str] = set()
+    keywords_found: set[str] = set()
+    unit_system = "FIELD"  # ECLIPSE default if unspecified
+    explicit_unit = False
+
+    dims: list[int] | None = None
+    arrays: dict[str, list[float]] = {}
+    wells: dict[str, dict[str, Any]] = {}
+    compdat: list[dict[str, Any]] = []
+    wconprod: list[dict[str, Any]] = []
+    wconinje: list[dict[str, Any]] = []
+    equil: list[float] | None = None
+    density: list[float] | None = None
+    swof_rows: list[list[float]] = []
+
+    visited: set[Path] = set()
+
+    def walk_file(fpath: Path, depth: int = 0) -> None:
+        nonlocal unit_system, explicit_unit, dims, equil, density
+        if depth > 12:
+            issues.append({
+                "severity": "ERROR",
+                "location": f"{fpath.name}:1",
+                "issue": "Maximum INCLUDE nesting depth (12) exceeded",
+                "fix": "Check for circular INCLUDE statements",
+            })
+            return
+        if fpath in visited:
+            return
+        visited.add(fpath)
+
+        rel_name = fpath.name
+        try:
+            rel_name = str(fpath.relative_to(sandbox_root)).replace("\\", "/")
+        except ValueError:
+            pass
+        included_files.append(rel_name)
+
+        text = fpath.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        i = 0
+        while i < len(lines):
+            line_no = i + 1
+            raw = strip_comment(lines[i]).strip()
+            i += 1
+            if not raw:
+                continue
+
+            kw = raw.split()[0].upper()
+            if kw in FORBIDDEN_KEYWORDS:
+                issues.append({
+                    "severity": "ERROR",
+                    "location": f"{rel_name}:{line_no}",
+                    "issue": f"Forbidden executable keyword '{kw}' rejected for security",
+                    "fix": f"Remove {kw} from the simulation deck",
+                })
+                continue
+
+            if kw in SECTIONS:
+                sections_found.add(kw)
+                keywords_found.add(kw)
+                continue
+
+            if kw in ("METRIC", "FIELD", "LAB", "PVT-M"):
+                unit_system = kw
+                explicit_unit = True
+                keywords_found.add(kw)
+                continue
+
+            if kw == "INCLUDE":
+                # Could be same-line or next-line: INCLUDE \n 'path/to/file.inc' /
+                target_str = ""
+                rest = raw[len("INCLUDE"):].strip()
+                if rest:
+                    m = re.search(r"'([^']+)'|\"([^\"]+)\"|([^\s/]+)", rest)
+                    if m:
+                        target_str = m.group(1) or m.group(2) or m.group(3)
+                else:
+                    while i < len(lines):
+                        nxt = strip_comment(lines[i]).strip()
+                        i += 1
+                        if not nxt:
+                            continue
+                        m = re.search(r"'([^']+)'|\"([^\"]+)\"|([^\s/]+)", nxt)
+                        if m:
+                            target_str = m.group(1) or m.group(2) or m.group(3)
+                        break
+
+                if target_str:
+                    # Resolve relative to current file's directory, confined to sandbox_root
+                    rel_dir = fpath.parent
+                    try:
+                        rel_prefix = rel_dir.relative_to(sandbox_root)
+                    except ValueError:
+                        rel_prefix = Path(".")
+                    try:
+                        inc_path = confine_path(sandbox_root, rel_prefix / target_str)
+                    except PetroFlowError as exc:
+                        issues.append({
+                            "severity": "ERROR",
+                            "location": f"{rel_name}:{line_no}",
+                            "issue": f"Unsafe INCLUDE path '{target_str}': {exc}",
+                            "fix": "Use a relative path inside the uploaded study archive",
+                        })
+                        continue
+
+                    if not inc_path.exists():
+                        # Fallback: search by filename anywhere inside sandbox_root (common when users flatten zip)
+                        matches = list(sandbox_root.rglob(Path(target_str).name))
+                        if matches:
+                            inc_path = matches[0]
+                        else:
+                            missing_files.append({
+                                "filename": target_str,
+                                "referenced_at": f"{rel_name}:{line_no}",
+                                "reason": f"Referenced via INCLUDE in {rel_name}:{line_no}",
+                            })
+                            issues.append({
+                                "severity": "ERROR",
+                                "location": f"{rel_name}:{line_no}",
+                                "issue": f"Missing INCLUDE file: {target_str}",
+                                "fix": f"Upload {Path(target_str).name} in the Missing-File Gap Checklist",
+                            })
+                            continue
+                    walk_file(inc_path, depth + 1)
+                continue
+
+            if kw in ("DIMENS", "SPECGRID"):
+                keywords_found.add(kw)
+                vals, i = _read_single_array(lines, i, max_items=10)
+                if len(vals) >= 3:
+                    dims = [int(vals[0]), int(vals[1]), int(vals[2])]
+                continue
+
+            if kw in ("DX", "DY", "DZ", "DXV", "DYV", "DZV", "TOPS", "PORO", "PERMX", "PERMY", "PERMZ", "NTG", "ACTNUM"):
+                keywords_found.add(kw)
+                vals, i = _read_single_array(lines, i, max_items=300_000)
+                if vals:
+                    arrays[kw] = vals
+                continue
+
+            if kw == "EQUIL":
+                keywords_found.add(kw)
+                vals, i = _read_single_array(lines, i, max_items=20)
+                if vals:
+                    equil = vals
+                continue
+
+            if kw == "DENSITY":
+                keywords_found.add(kw)
+                vals, i = _read_single_array(lines, i, max_items=10)
+                if vals:
+                    density = vals
+                continue
+
+            if kw == "SWOF":
+                keywords_found.add(kw)
+                recs, i = _read_records_after_keyword(lines, i)
+                for rec in recs:
+                    nums = expand_numeric_tokens(rec, max_items=1000)
+                    for k in range(0, len(nums) - 3, 4):
+                        swof_rows.append(nums[k : k + 4])
+                continue
+
+            if kw == "WELSPECS":
+                keywords_found.add(kw)
+                recs, i = _read_records_after_keyword(lines, i)
+                for rec in recs:
+                    if len(rec) >= 4:
+                        wname = rec[0]
+                        try:
+                            wi = int(float(rec[2]))
+                            wj = int(float(rec[3]))
+                        except ValueError:
+                            wi, wj = 1, 1
+                        phase = rec[5] if len(rec) > 5 else "OIL"
+                        wells[wname] = {
+                            "name": wname,
+                            "group": rec[1],
+                            "i": wi,
+                            "j": wj,
+                            "phase": phase,
+                            "type": "INJECTOR" if phase.upper() in ("WATER", "GAS") and "I" in wname.upper() else "PRODUCER",
+                        }
+                continue
+
+            if kw == "COMPDAT":
+                keywords_found.add(kw)
+                recs, i = _read_records_after_keyword(lines, i)
+                for rec in recs:
+                    if len(rec) >= 5:
+                        try:
+                            compdat.append({
+                                "well": rec[0],
+                                "i": int(float(rec[1])) if rec[1] != "1*" else wells.get(rec[0], {}).get("i", 1),
+                                "j": int(float(rec[2])) if rec[2] != "1*" else wells.get(rec[0], {}).get("j", 1),
+                                "k1": int(float(rec[3])),
+                                "k2": int(float(rec[4])),
+                                "status": rec[5] if len(rec) > 5 else "OPEN",
+                            })
+                        except ValueError:
+                            pass
+                continue
+
+            if kw == "WCONPROD":
+                keywords_found.add(kw)
+                recs, i = _read_records_after_keyword(lines, i)
+                for rec in recs:
+                    if len(rec) >= 3:
+                        wname = rec[0]
+                        if wname in wells:
+                            wells[wname]["type"] = "PRODUCER"
+                        wconprod.append({"well": wname, "status": rec[1], "control": rec[2], "raw": rec})
+                continue
+
+            if kw == "WCONINJE":
+                keywords_found.add(kw)
+                recs, i = _read_records_after_keyword(lines, i)
+                for rec in recs:
+                    if len(rec) >= 4:
+                        wname = rec[0]
+                        if wname in wells:
+                            wells[wname]["type"] = "INJECTOR"
+                            wells[wname]["fluid"] = rec[1]
+                        wconinje.append({"well": wname, "fluid": rec[1], "status": rec[2], "control": rec[3], "raw": rec})
+                continue
+
+            if re.match(r"^[A-Z][A-Z0-9_]{2,15}$", kw):
+                keywords_found.add(kw)
+
+    walk_file(deck_path)
+
+    # Deterministic QC checks
+    for sec in REQUIRED_SECTIONS:
+        if sec not in sections_found:
+            issues.append({
+                "severity": "ERROR",
+                "location": f"{deck_path.name}:1",
+                "issue": f"Required ECLIPSE section '{sec}' not found",
+                "fix": f"Add a valid {sec} section or upload the missing section file",
+            })
+
+    if not explicit_unit:
+        issues.append({
+            "severity": "WARN",
+            "location": f"{deck_path.name}:1",
+            "issue": "No explicit unit system keyword (METRIC/FIELD/LAB) found; defaulting to FIELD",
+            "fix": "Specify METRIC or FIELD in RUNSPEC",
+        })
+
+    if not dims:
+        issues.append({
+            "severity": "ERROR",
+            "location": f"{deck_path.name}:1",
+            "issue": "Grid dimensions (DIMENS or SPECGRID) not found",
+            "fix": "Define DIMENS NX NY NZ / in RUNSPEC",
+        })
+
+    poro = arrays.get("PORO")
+    if poro:
+        p_arr = np.asarray(poro, dtype=float)
+        if np.any(p_arr < 0) or np.any(p_arr > 1.0):
+            issues.append({
+                "severity": "ERROR",
+                "location": "PORO",
+                "issue": f"Porosity values outside [0, 1] (min={p_arr.min():.3f}, max={p_arr.max():.3f})",
+                "fix": "Verify porosity is fractional [0-1], not percentage",
+            })
+
+    permx = arrays.get("PERMX")
+    if permx:
+        k_arr = np.asarray(permx, dtype=float)
+        if np.any(k_arr < 0):
+            issues.append({
+                "severity": "ERROR",
+                "location": "PERMX",
+                "issue": f"Negative permeability detected (min={k_arr.min():.3f})",
+                "fix": "Ensure all PERMX entries are >= 0",
+            })
+
+    if swof_rows:
+        sws = [r[0] for r in swof_rows]
+        if any(sws[i] > sws[i + 1] for i in range(len(sws) - 1)):
+            issues.append({
+                "severity": "ERROR",
+                "location": "SWOF",
+                "issue": "SWOF water saturation column is not monotonically increasing",
+                "fix": "Sort SWOF table by strictly increasing Sw",
+            })
+
+    has_errors = any(it["severity"] == "ERROR" for it in issues)
+    nx, ny, nz = dims if dims else (0, 0, 0)
+    total_cells = nx * ny * nz
+
+    return {
+        "deck_file": str(deck_path.relative_to(sandbox_root)).replace("\\", "/"),
+        "unit_system": unit_system,
+        "sections_found": sorted(sections_found),
+        "sections_missing": [s for s in REQUIRED_SECTIONS if s not in sections_found],
+        "included_files": included_files,
+        "missing_files": missing_files,
+        "issues": issues,
+        "is_complete": not has_errors and len(missing_files) == 0,
+        "grid": {
+            "nx": nx,
+            "ny": ny,
+            "nz": nz,
+            "total_cells": total_cells,
+            "poro_mean": float(np.mean(poro)) if poro else None,
+            "permx_mean": float(np.mean(permx)) if permx else None,
+            "arrays": arrays,
+        },
+        "wells": list(wells.values()),
+        "compdat": compdat,
+        "wconprod": wconprod,
+        "wconinje": wconinje,
+        "equil": equil,
+        "density": density,
+        "swof": swof_rows,
+    }

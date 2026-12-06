@@ -1,22 +1,43 @@
-import type { Config } from "tailwindcss";
+import type { Config } from 'tailwindcss';
 
 const config: Config = {
-  darkMode: "class",
-  content: ["./src/**/*.{ts,tsx}"],
+  darkMode: ['class', '[data-theme="dark"]'],
+  content: [
+    './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/components/**/*.{js,ts,jsx,tsx,mdx}',
+    './src/app/**/*.{js,ts,jsx,tsx,mdx}',
+  ],
   theme: {
     extend: {
       colors: {
-        canvas: "#070B12",
-        panel: "#0F1623",
-        elevated: "#131C2E",
-        accent: "#38BDF8",
-        emerald: { DEFAULT: "#10B981" },
-        amber: { DEFAULT: "#F59E0B" },
-        rose: { DEFAULT: "#F43F5E" },
+        basin: 'var(--c-basin)',
+        panel: 'var(--c-panel)',
+        raised: 'var(--c-raised)',
+        hover: 'var(--c-hover)',
+        line: 'var(--c-line)',
+        'line-strong': 'var(--c-line-strong)',
+        ink: 'var(--c-ink)',
+        slate: 'var(--c-slate)',
+        muted: 'var(--c-muted)',
+        flow: 'var(--c-flow)',
+        'flow-soft': 'var(--c-flow-soft)',
+        'on-flow': 'var(--c-on-flow)',
+        gold: 'var(--c-gold)',
+        water: 'var(--c-water)',
+        gas: 'var(--c-gas)',
+        fault: 'var(--c-fault)',
+        stage: 'var(--c-stage)',
       },
       fontFamily: {
-        sans: ["var(--font-sans)", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
-        mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
+        display: ['var(--font-display)', 'system-ui', 'sans-serif'],
+        sans: ['var(--font-sans)', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['var(--font-mono)', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+      },
+      borderRadius: {
+        shell: 'var(--r-shell)',
+        panel: 'var(--r-panel)',
+        nested: 'var(--r-nested)',
+        data: 'var(--r-data)',
       },
     },
   },

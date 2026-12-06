@@ -1,27 +1,16 @@
 /** @type {import('next').NextConfig} */
-const backendUrl = process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000";
-
 const nextConfig = {
-  output: "standalone",
-  poweredByHeader: false,
-  async rewrites() {
-    return [
-      {
-        source: "/api/backend/:path*",
-        destination: `${backendUrl}/:path*`,
-      },
-    ];
+  reactStrictMode: true,
+  transpilePackages: ['three'],
+  experimental: {
+    // Allow long-thinking NVIDIA NIM reasoning & multi-tool ReAct turns (up to 5 minutes)
+    proxyTimeout: 300_000,
   },
-  async headers() {
+  async rewrites() {
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
     return [
-      {
-        source: "/(.*)",
-        headers: [
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-        ],
-      },
+      { source: '/api/:path*', destination: `${apiBase}/api/:path*` },
+      { source: '/healthz', destination: `${apiBase}/healthz` },
     ];
   },
 };

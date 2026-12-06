@@ -1,0 +1,698 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-05T18:26:26.354563+00:00",
+  "total_files": 69,
+  "total_bytes": 41822698,
+  "files": [
+    {
+      "path": "las/15-9-19_SR_COMP.las",
+      "source_url": "https://raw.githubusercontent.com/andymcdgeo/Petrophysics-Python-Series/master/Data/15-9-19_SR_COMP.LAS",
+      "licence": "Equinor Volve Data Village Open Data Licence",
+      "attribution": "Equinor ASA / Andy McDonald Petrophysics-Python-Series mirror",
+      "sha256": "321c6908e51a76f56de15350a9ba1f63c51a73d35f5bf28c48f86c519aff00df",
+      "size_bytes": 2651400,
+      "description": "North Sea well 15/9-19 SR composite petrophysical well log (LAS 2.0)",
+      "downloaded_at": "2026-12-05T18:25:05.471040+00:00"
+    },
+    {
+      "path": "las/15_9-F-11A.las",
+      "source_url": "https://raw.githubusercontent.com/yohanesnuwara/MLGeo/main/well_logs/15_9-F-11A.LAS",
+      "licence": "Equinor Volve Data Village Open Data Licence",
+      "attribution": "Equinor ASA \u2014 Volve Field Data Village (mirrored on GitHub)",
+      "sha256": "e0db4f57a042e4b599f1d9f12df2ab66eb7a609fb055d27711038eb4cc43e9b9",
+      "size_bytes": 8687815,
+      "description": "Volve field producer well 15/9-F-11 A composite wireline well log (LAS 2.0)",
+      "downloaded_at": "2026-12-05T18:25:09.574992+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/BC0407_HIST01122006.SCH",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/BC0407_HIST01122006.SCH",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "48e445fd884306c25804edde330ea7a590624fb43ac93ec0651efce95e6ea5dd",
+      "size_bytes": 462215,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/BC0407_HIST01122006.SCH)",
+      "downloaded_at": "2026-12-05T18:25:05.109711+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/FAULT/FAULTMULT_AUG-2006.INC",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/FAULT/FAULTMULT_AUG-2006.INC",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "bdd8e9d3d28299f0baea9e9868215681d0574effa236b47f6c93d1cd4ce65c7c",
+      "size_bytes": 1413,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/FAULT/FAULTMULT_AUG-2006.INC)",
+      "downloaded_at": "2026-12-05T18:25:01.265850+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/FAULT/FAULT_JUN_05.INC",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/FAULT/FAULT_JUN_05.INC",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "46cdf7f90bf5e8829ac85d3530bc82154b790e7f97707fbe89dd82232508cf64",
+      "size_bytes": 61038,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/FAULT/FAULT_JUN_05.INC)",
+      "downloaded_at": "2026-12-05T18:25:01.299355+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/GRID/ACTNUM_0704.prop",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/GRID/ACTNUM_0704.prop",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "32e590467b04ca31e487a94d62ff6e91ffb87844ad2af5c40d713cef633f664f",
+      "size_bytes": 229483,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/GRID/ACTNUM_0704.prop)",
+      "downloaded_at": "2026-12-05T18:25:01.245840+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/GRID/IRAP_1005.GRDECL",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/GRID/IRAP_1005.GRDECL",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "21d156ac65ff5e473601384cc4b5462a295acfc7e837a93e74ecae9f63c2f34f",
+      "size_bytes": 11318913,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/GRID/IRAP_1005.GRDECL)",
+      "downloaded_at": "2026-12-05T18:25:04.539214+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/E3.prop",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/E3.prop",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "5e6a0f77872ac1b7ff9dbaeb1e477e9022e970eb51a0e5b370ef000b905c252d",
+      "size_bytes": 1280,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/E3.prop)",
+      "downloaded_at": "2026-12-05T18:25:02.819807+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/EQLNUM_0704.prop",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/EQLNUM_0704.prop",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "65847ac50fb312b0655530e8d7da5471e092af7116a4014dc33b7d627c6a57b3",
+      "size_bytes": 1045067,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/EQLNUM_0704.prop)",
+      "downloaded_at": "2026-12-05T18:25:02.886940+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/FIPNUM_0704.prop",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/FIPNUM_0704.prop",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "cc39524ab6abd8f017624209b9b30c49842c665b15158cd95d9274df6d371de7",
+      "size_bytes": 1045067,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/FIPNUM_0704.prop)",
+      "downloaded_at": "2026-12-05T18:25:02.765335+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/FLUXNUM_0704.prop",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/FLUXNUM_0704.prop",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "9ac968181a15a7a226027542a691e181327ae48d9adbdeac0351dbcdfac54833",
+      "size_bytes": 1045068,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/FLUXNUM_0704.prop)",
+      "downloaded_at": "2026-12-05T18:25:02.002852+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/MULTREGT_D_27.prop",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/MULTREGT_D_27.prop",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "83facd2e937c2421454dbe8020379f571c5c0b0767efaaaa9cf0d0c363f2a118",
+      "size_bytes": 9924,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/MULTREGT_D_27.prop)",
+      "downloaded_at": "2026-12-05T18:25:01.645937+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/MULTZ_HM_1.INC",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/MULTZ_HM_1.INC",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "0bd5ae8650fe528a9350be56729e09b85dc0e039bbe02f26e18e41e8100a96e6",
+      "size_bytes": 1838474,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/MULTZ_HM_1.INC)",
+      "downloaded_at": "2026-12-05T18:25:02.983889+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/MULTZ_JUN_05_MOD.INC",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/MULTZ_JUN_05_MOD.INC",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "00a61f662158e1392be5b7aa28e01b2c64db104d598cececd20f86d0d2cae33a",
+      "size_bytes": 3115,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/MULTZ_JUN_05_MOD.INC)",
+      "downloaded_at": "2026-12-05T18:25:01.666906+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/NTG_0704.prop",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/NTG_0704.prop",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "b5b6a556f0edf6d9767a418adcba3a2821359fdf8ce374bc79cefc50bbe87496",
+      "size_bytes": 1838472,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/NTG_0704.prop)",
+      "downloaded_at": "2026-12-05T18:25:02.106639+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/PERM_0704.prop",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/PERM_0704.prop",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "bce56f7ff702dffe6ae2837bdda4ab4f6fa1d54c0be178cccd24005ded787eac",
+      "size_bytes": 1838474,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/PERM_0704.prop)",
+      "downloaded_at": "2026-12-05T18:25:03.011664+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/PORO_0704.prop",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/PORO_0704.prop",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "e5147647a2fbee651b9df27e1db4a7a70e8b3ee8231b92f93f7fb6a69a03e8cd",
+      "size_bytes": 1838473,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/PORO_0704.prop)",
+      "downloaded_at": "2026-12-05T18:25:02.514242+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PETRO/SWINITIAL.INC",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PETRO/SWINITIAL.INC",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "e93357c814bac4b87d6d7f21c71d33a7eea20690ccecb34697eb951d30e6aad1",
+      "size_bytes": 1983942,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PETRO/SWINITIAL.INC)",
+      "downloaded_at": "2026-12-05T18:25:02.456688+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/PVT/PVT-WET-GAS.INC",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/PVT/PVT-WET-GAS.INC",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "3d4e1c79bd5b3589df9a6243bd1d54bf17b80e7bb6fa669402ae37b1c4beda7a",
+      "size_bytes": 35241,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/PVT/PVT-WET-GAS.INC)",
+      "downloaded_at": "2026-12-05T18:25:02.200985+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/RELPERM/SCAL_NORNE.INC",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/RELPERM/SCAL_NORNE.INC",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "e37a626734f9afc3e905ad84aff7eb0a1ed2acef620c89d3a04d9105e39946a9",
+      "size_bytes": 3752,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/RELPERM/SCAL_NORNE.INC)",
+      "downloaded_at": "2026-12-05T18:25:02.381747+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/SUMMARY/gas.inc",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/SUMMARY/gas.inc",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "cdde6dd056f7e704916010d7fad03378d846a38c71ffed47bf17918e93a111fb",
+      "size_bytes": 503,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/SUMMARY/gas.inc)",
+      "downloaded_at": "2026-12-05T18:25:03.110717+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/SUMMARY/summary.data",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/SUMMARY/summary.data",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "dfad6ee073231b9edd4ec0e9b1126fbb4f7a225ba977234aa4b160ea68e92c56",
+      "size_bytes": 2009,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/SUMMARY/summary.data)",
+      "downloaded_at": "2026-12-05T18:25:02.815691+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/SUMMARY/tracer.data",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/SUMMARY/tracer.data",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "1179629ae81e87b90fadbb32346c779e77c563d32e46401db4f30ea1c2989a5a",
+      "size_bytes": 1935,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/SUMMARY/tracer.data)",
+      "downloaded_at": "2026-12-05T18:25:02.883118+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/SUMMARY/wpave.inc",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/SUMMARY/wpave.inc",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "8bcff1482b5ae8a9d2ac01814dbdd6b9491c3aea1bf29eb4e4911dfe48eb77b1",
+      "size_bytes": 335,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/SUMMARY/wpave.inc)",
+      "downloaded_at": "2026-12-05T18:25:03.179826+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/AlmostVertNew.VFP",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/AlmostVertNew.VFP",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "15d06538b8c3287ce1df4fae3c6f42fe44c43e5cbfc87ea0b139ccfad15f0286",
+      "size_bytes": 63223,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/AlmostVertNew.VFP)",
+      "downloaded_at": "2026-12-05T18:25:03.346790+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/B1BH.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/B1BH.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "6b5ee8df2ffd3c3ae4d0142b7f277d051f66afe45e5d6aa40defa9b59f120be9",
+      "size_bytes": 151011,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/B1BH.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:03.542859+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/B2H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/B2H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "fc349ecbfe401db06add0c8036730f7a59192ed2dcb66f0ee0c7fe367b978522",
+      "size_bytes": 172191,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/B2H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:03.565774+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/B3H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/B3H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "63b9caba0fb07bd68a9e9890609c206901992232746e64a494893187d293c23a",
+      "size_bytes": 151056,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/B3H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:03.595674+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/B4DH.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/B4DH.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "5789d4c5d3940b7aea9904c9ee3145a7213329f8f8457f5baaae9de7ce4bad7c",
+      "size_bytes": 151045,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/B4DH.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:03.647334+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/C1H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/C1H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "5d2d9927aca73b7966f394897e305d8eb9946b3bede2a5276be03de257c91cf5",
+      "size_bytes": 4382,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/C1H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.516941+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/C2H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/C2H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "58a98ecfc4c5552b218826c4674ca986345b3112fdd2ab17b65e6d63812c2485",
+      "size_bytes": 4376,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/C2H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.639420+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/C3H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/C3H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "a98cb2688118decdfd16c4659cbc27114e84d8d57bf61d61279aebdbbd4f1f56",
+      "size_bytes": 4373,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/C3H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.674252+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/C4AH.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/C4AH.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "b9bb7de34eebcb62d7a8c1e6f05be341a5c720a7e93cab53d6e7845f0a30bc30",
+      "size_bytes": 4375,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/C4AH.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.673622+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/C4H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/C4H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "c4225343b265fe24e72140a2802e101d36b0d4cf41d376e9c751c77f8e95ed65",
+      "size_bytes": 4373,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/C4H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.656509+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/D1CH.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/D1CH.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "50b3cae64d608f8229b8ae312ec490e292654b594739c42de681c01397f43378",
+      "size_bytes": 151054,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/D1CH.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:03.664082+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/D2H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/D2H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "ab86cb938ea8234697c41617efaa67387fa78043eb9055d8342e68288ea708a3",
+      "size_bytes": 151086,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/D2H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:03.698649+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/D3BH.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/D3BH.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "d3e33834f727867fd9d9bf2cb9ece8674f7c337a2ffd3720537b350eeb85df92",
+      "size_bytes": 155273,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/D3BH.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:03.854909+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/DevNew.VFP",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/DevNew.VFP",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "be33fa56c034a16ade75c32f3a833f65c267c1dd3e9953db7a108bae48f492af",
+      "size_bytes": 59787,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/DevNew.VFP)",
+      "downloaded_at": "2026-12-05T18:25:03.187788+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/E1H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/E1H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "0da31a0bb7513812a7b34b20c673496230969a71b301ad679f49e663a97700b3",
+      "size_bytes": 172124,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/E1H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:03.964437+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/E1h.VFP",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/E1h.VFP",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "5181b63c07ffb2be1c9ba687c9d1298d7c9901ffef95cba19d4b7c88a7b358a8",
+      "size_bytes": 54123,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/E1h.VFP)",
+      "downloaded_at": "2026-12-05T18:25:03.248174+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/E3CH.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/E3CH.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "17f6e0b545df84502f88376a4947a137d3c3db8bdf04029f9f0710e9de728cce",
+      "size_bytes": 172149,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/E3CH.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:03.926820+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/F1H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/F1H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "935d38933ad9fcd92e0bcb6c194aeeac952eb838ed83c2ea359e98f2695406bf",
+      "size_bytes": 4358,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/F1H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.702169+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/F2H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/F2H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "378cf0e1eab751dcef918cad8af89df6978dc594c7c87007ca183124bedf7d3e",
+      "size_bytes": 4373,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/F2H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.691456+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/F3H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/F3H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "24246cf45224e5f5684d811d68c9d0a4c0018704d081829fcab718144a920488",
+      "size_bytes": 4373,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/F3H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.823082+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/F4H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/F4H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "4b3c16c9dd565c564ed06f6ff2dde8f2e3de644e6c5ba77401d1ebad44f63861",
+      "size_bytes": 4373,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/F4H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.956459+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/GAS_PD2.VFP",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/GAS_PD2.VFP",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "5ccca47fb4404c468a873e87238a5855d4abb96cf72a89d0a80e8cb4fb0bcfc3",
+      "size_bytes": 39810,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/GAS_PD2.VFP)",
+      "downloaded_at": "2026-12-05T18:25:03.293750+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/GasProd.VFP",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/GasProd.VFP",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "60ed47bf9a6943a501ae619be3ff892471bea3ad7f514d9c280a2ac43ac588f1",
+      "size_bytes": 17886,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/GasProd.VFP)",
+      "downloaded_at": "2026-12-05T18:25:03.432546+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/K3H.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/K3H.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "c3e00947c68a39765a15518a0bd99278e239ef0d30fec995f40bdbda8fba82dc",
+      "size_bytes": 134167,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/K3H.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:03.959276+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/NEW_D2_GAS_0.00003.VFP",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/NEW_D2_GAS_0.00003.VFP",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "9c1a1fac2022c873d77c60eeb417d84150ceb02f9e22e3baeedccdf252f3ed34",
+      "size_bytes": 52410,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/NEW_D2_GAS_0.00003.VFP)",
+      "downloaded_at": "2026-12-05T18:25:03.240009+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/PB1.PIPE.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/PB1.PIPE.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "ad70f5993b092a8b98444fa688b3f58c1fb2a538ee0f4d03bfcfceda9aa56dc3",
+      "size_bytes": 82922,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/PB1.PIPE.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.046459+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/PB2.PIPE.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/PB2.PIPE.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "99beb9ffc1d1117e8ae6b4ee2c40e2c0d982e07babb49385b080910570c416c7",
+      "size_bytes": 82919,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/PB2.PIPE.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.201798+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/PD1.PIPE.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/PD1.PIPE.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "5ea34b19e0ff6dcc618a80a7dbd2989859615ba9601cfd264e3f6dd2b8782c45",
+      "size_bytes": 82919,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/PD1.PIPE.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.335168+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/PD2.PIPE.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/PD2.PIPE.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "400db4512ff62b98720adde503b55e0b080f2e79ea9fd22db83d31591420cd97",
+      "size_bytes": 84275,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/PD2.PIPE.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.308135+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/PE1.PIPE.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/PE1.PIPE.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "b87ebd7f81ccb7723bb41c6a4c39b9b33809ad6273decabe8aae7d5636b16b84",
+      "size_bytes": 82922,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/PE1.PIPE.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.340579+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/PE2.PIPE.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/PE2.PIPE.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "ffda6c53139248a903a36a98fb89c7b59ce2e762b801a1a43182cf406334274a",
+      "size_bytes": 74061,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/PE2.PIPE.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.304070+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/WIC.PIPE.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/WIC.PIPE.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "773cd2447125622703974da7862e959c3654e1933863f633f2d92f5b50a271a2",
+      "size_bytes": 3732,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/WIC.PIPE.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.320217+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/WIF.PIPE.Ecl",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/WIF.PIPE.Ecl",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "0fea854599c8a7a46fe877182ab5e6cb2dc8ac84395002f1e9211bcf63ae128c",
+      "size_bytes": 3996,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/WIF.PIPE.Ecl)",
+      "downloaded_at": "2026-12-05T18:25:04.360705+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/pd2.VFP",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/pd2.VFP",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "a444c167afd72b7acf311889d51bc2871ee60278e1ee129980873bd623ba468d",
+      "size_bytes": 40840,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/pd2.VFP)",
+      "downloaded_at": "2026-12-05T18:25:03.948249+00:00"
+    },
+    {
+      "path": "opm/norne/INCLUDE/VFP/pe2.VFP",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/INCLUDE/VFP/pe2.VFP",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "c045363b0965a42c8139570acc844bd5baf074946455c8c2e1fba8d35281e329",
+      "size_bytes": 41347,
+      "description": "Norne ATW2013 INCLUDE file (INCLUDE/VFP/pe2.VFP)",
+      "downloaded_at": "2026-12-05T18:25:03.998215+00:00"
+    },
+    {
+      "path": "opm/norne/NORNE_ATW2013.DATA",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/norne/NORNE_ATW2013.DATA",
+      "licence": "Norne Benchmark Case Open Licence (NTNU / Equinor / OPM)",
+      "attribution": "Equinor / NTNU / OPM Project (https://github.com/OPM/opm-data/tree/master/norne)",
+      "sha256": "f346c910f68a80b41ee54606bd434dc9e2993fffa7a2469235f396c2c0a9e080",
+      "size_bytes": 12129,
+      "description": "Norne 46x112x22 North Sea full-field ECLIPSE deck (ATW 2013)",
+      "downloaded_at": "2026-12-05T18:25:00.865558+00:00"
+    },
+    {
+      "path": "opm/spe1/SPE1CASE1.DATA",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/spe1/SPE1CASE1.DATA",
+      "licence": "Open Database License (ODbL) / OPM opm-data public benchmark",
+      "attribution": "OPM Project (https://github.com/OPM/opm-data); SPE Comparative Solution Projects / Equinor Norne",
+      "sha256": "e26f11a6438ecd97fc56ccd456a463c74680a912e3d9f71b33682bd7c0531b3f",
+      "size_bytes": 11927,
+      "description": "SPE1 10x10x3 3-phase black-oil gas-injection benchmark (Case 1, Odeh 1981)",
+      "downloaded_at": "2026-12-05T18:25:00.911349+00:00"
+    },
+    {
+      "path": "opm/spe1/SPE1CASE2.DATA",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/spe1/SPE1CASE2.DATA",
+      "licence": "Open Database License (ODbL) / OPM opm-data public benchmark",
+      "attribution": "OPM Project (https://github.com/OPM/opm-data); SPE Comparative Solution Projects / Equinor Norne",
+      "sha256": "29d9c02659031026ffbab9f62d6400642a61bf2bfaf8c0ac0c7b82f147f4bd29",
+      "size_bytes": 11907,
+      "description": "SPE1 10x10x3 black-oil benchmark (Case 2, variable bubble-point)",
+      "downloaded_at": "2026-12-05T18:25:00.949353+00:00"
+    },
+    {
+      "path": "opm/spe9/PERMVALUES.DATA",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/spe9/PERMVALUES.DATA",
+      "licence": "Open Database License (ODbL) / OPM opm-data public benchmark",
+      "attribution": "OPM Project (https://github.com/OPM/opm-data); SPE Comparative Solution Projects / Equinor Norne",
+      "sha256": "355dfe63d2ee7bd8f420701319a1dc55ff4a9c472700687dfb0551fa3b77e381",
+      "size_bytes": 142483,
+      "description": "SPE9 log-normal 3D permeability field INCLUDE for SPE9_CP.DATA and SPE9.DATA",
+      "downloaded_at": "2026-12-05T18:25:01.299355+00:00"
+    },
+    {
+      "path": "opm/spe9/SPE9.DATA",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/spe9/SPE9.DATA",
+      "licence": "Open Database License (ODbL) / OPM opm-data public benchmark",
+      "attribution": "OPM Project (https://github.com/OPM/opm-data); SPE Comparative Solution Projects / Equinor Norne",
+      "sha256": "358bbc47699a857c939eab48700018e3deeeb8478c5c0bc85c1eb5842e361f45",
+      "size_bytes": 15927,
+      "description": "SPE9 24x25x15 Cartesian/TOPS heterogeneous reservoir deck (Killough 1995)",
+      "downloaded_at": "2026-12-05T18:25:00.902857+00:00"
+    },
+    {
+      "path": "opm/spe9/SPE9.GRDECL",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/spe9/SPE9.GRDECL",
+      "licence": "Open Database License (ODbL) / OPM opm-data public benchmark",
+      "attribution": "OPM Project (https://github.com/OPM/opm-data); SPE Comparative Solution Projects / Equinor Norne",
+      "sha256": "20a5840737d9f8e67f4c0bb21a5aa53f1f956750339e171d81c624ab81415e31",
+      "size_bytes": 805951,
+      "description": "SPE9 corner-point grid geometry INCLUDE (COORD/ZCORN) for SPE9_CP.DATA",
+      "downloaded_at": "2026-12-05T18:25:01.312809+00:00"
+    },
+    {
+      "path": "opm/spe9/SPE9_CP.DATA",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/spe9/SPE9_CP.DATA",
+      "licence": "Open Database License (ODbL) / OPM opm-data public benchmark",
+      "attribution": "OPM Project (https://github.com/OPM/opm-data); SPE Comparative Solution Projects / Equinor Norne",
+      "sha256": "cbfaf7adccf562a2e368160589ef1c3250795120fd3de0dd6af48c4e2e7d823a",
+      "size_bytes": 15580,
+      "description": "SPE9 24x25x15 corner-point heterogeneous dipping reservoir deck (Killough 1995)",
+      "downloaded_at": "2026-12-05T18:25:00.915406+00:00"
+    },
+    {
+      "path": "opm/spe9/TOPSVALUES.DATA",
+      "source_url": "https://raw.githubusercontent.com/OPM/opm-data/master/spe9/TOPSVALUES.DATA",
+      "licence": "Open Database License (ODbL) / OPM opm-data public benchmark",
+      "attribution": "OPM Project (https://github.com/OPM/opm-data); SPE Comparative Solution Projects / Equinor Norne",
+      "sha256": "5b3b5ee93b4bda37f8f2a21534ac9e5c393f058740f3c113ccc7368962edef6c",
+      "size_bytes": 10996,
+      "description": "SPE9 layer-1 structural tops INCLUDE for SPE9.DATA",
+      "downloaded_at": "2026-12-05T18:25:01.204759+00:00"
+    },
+    {
+      "path": "volve/Volve_production_data.xlsx",
+      "source_url": "https://raw.githubusercontent.com/yohanesnuwara/MLGeo/main/Volve%20production%20data.xlsx",
+      "licence": "Equinor Volve Data Village Open Data Licence",
+      "attribution": "Equinor ASA \u2014 Volve Field Data Village (mirrored on GitHub)",
+      "sha256": "39aabef8ccfc71a797ecd0a49848ad7fe79ecd4563560e9318e42519bd324dfe",
+      "size_bytes": 2343007,
+      "description": "Equinor Volve North Sea field daily and monthly well production history (2007-2016)",
+      "downloaded_at": "2026-12-05T18:25:06.637156+00:00"
+    },
+    {
+      "path": "volve/volve_monthly_production.csv",
+      "source_url": "derived://volve/Volve_production_data.xlsx",
+      "licence": "Equinor Volve Data Village Open Data Licence",
+      "attribution": "Derived from Equinor ASA Volve Field Data Village daily production history",
+      "sha256": "ef13ba6f1b6d364b82a371c524640903e932de6e56ab9749e1a0afa9f9b80c40",
+      "size_bytes": 41699,
+      "description": "Derived monthly per-well aggregated Volve production CSV for fast UI demos (533 rows)",
+      "downloaded_at": "2026-12-05T18:26:26.353984+00:00"
+    }
+  ]
+}

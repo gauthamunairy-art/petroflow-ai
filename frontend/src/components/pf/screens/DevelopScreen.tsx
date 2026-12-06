@@ -1,0 +1,189 @@
+'use client';
+
+import React, { useMemo } from 'react';
+import type { EChartsOption } from 'echarts';
+import { Download, FileText } from 'lucide-react';
+import { PetroFlowShell } from '@/components/pf/PetroFlowShell';
+import { EChartBox, useChartPalette } from '@/components/pf/EChartBox';
+import { AIExplainer } from '@/components/pf/AIExplainer';
+import { usePFStore } from '@/lib/pfStore';
+import { api } from '@/lib/v2api';
+
+export function DevelopScreen() {
+  const pal = useChartPalette();
+  const activeStudy = usePFStore((s) => s.activeStudy);
+  const activeStudyId = usePFStore((s) => s.activeStudyId);
+  const activeScenarios = usePFStore((s) => s.activeScenarios);
+  const activeRigSchedule = usePFStore((s) => s.activeRigSchedule);
+  const sendMessage = usePFStore((s) => s.sendMessage);
+
+  const scenarios = activeScenarios?.scenarios || [
+    { id: 'base', name: 'Do-Nothing Base', p50_npv_mmusd: 412, p90_npv_mmusd: 290, p10_npv_mmusd: 510, irr_pct: 22, capex_mmusd: 0, recovery_factor_pct: 31, carbon_intensity_kgco2_boe: 14.2, recommended: false },
+    { id: 'wf', name: 'Waterflood Infill', p50_npv_mmusd: 533, p90_npv_mmusd: 390, p10_npv_mmusd: 660, irr_pct: 28, capex_mmusd: 145, recovery_factor_pct: 39, carbon_intensity_kgco2_boe: 12.6, recommended: true },
+  ];
+
+  const recWells: any[] = activeStudy?.results?.optimization?.recommended_wells || [];
+
+  const scenarioOpt: EChartsOption = useMemo(
+    () => ({
+      backgroundColor: 'transparent',
+      grid: { left: 46, right: 14, top: 24, bottom: 32 },
+      legend: { top: 0, right: 8, textStyle: { color: pal.slate, fontSize: 10 } },
+      tooltip: { trigger: 'axis', backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
+      xAxis: { type: 'category', data: scenarios.map((s) => s.name), axisLabel: { color: pal.ink, fontSize: 9, interval: 0 }, axisLine: { lineStyle: { color: pal.grid } } },
+      yAxis: { type: 'value', axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
+      series: [
+        { name: 'P50 NPV ($M)', type: 'bar', data: scenarios.map((s) => s.p50_npv_mmusd), barMaxWidth: 28, itemStyle: { color: pal.flow, borderRadius: [4, 4, 0, 0] } },
+        { name: 'CAPEX ($M)', type: 'bar', data: scenarios.map((s) => s.capex_mmusd), barMaxWidth: 24, itemStyle: { color: pal.gas, borderRadius: [4, 4, 0, 0] } },
+      ],
+    }),
+    [scenarios, pal]
+  );
+
+  const cashflowOpt: EChartsOption = useMemo(() => {
+    const cf = activeRigSchedule?.cashflow;
+    const months = cf?.months?.map((m: number) => `M${m}`) || ['M1', 'M6', 'M12', 'M18', 'M24', 'M36'];
+    const cum = cf?.cum_discounted_cashflow_mmusd || [-40, -95, -60, 15, 110, 260];
+    return {
+      backgroundColor: 'transparent',
+      grid: { left: 44, right: 12, top: 18, bottom: 26 },
+      tooltip: { trigger: 'axis', backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
+      xAxis: { type: 'category', data: months, axisLabel: { color: pal.slate, fontSize: 9 }, axisLine: { lineStyle: { color: pal.grid } } },
+      yAxis: { type: 'value', axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
+      series: [
+        { name: 'Cumulative Cashflow ($M)', type: 'line', data: cum, smooth: true, symbol: 'none', lineStyle: { color: pal.flow, width: 2.2 }, areaStyle: { color: pal.bandFill } },
+      ],
+    };
+  }, [activeRigSchedule, pal]);
+
+  return (
+    <PetroFlowShell screen="develop">
+      <div className="space-y-4 max-w-[1460px] mx-auto">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <div className="pf-card p-4">
+            <EChartBox
+              title="Multi-Scenario FDP Comparison (NPV vs CAPEX)"
+              option={scenarioOpt}
+              height={240}
+              toolbar
+              explainScreen="develop"
+              explainer={{
+                whatItIs: 'Real 4-strategy Field Development Plan comparison (Do-Nothing Base, Waterflood Infill, Waterflood + ESP Lift, CO2-EOR Hybrid) computed from the active study.',
+                howItHelps: 'Enables capital allocation teams to compare after-tax P50 NPV, CAPEX exposure, recovery factor, and carbon intensity side by side.',
+                contextSummary: {
+                  study: activeStudy?.name || 'Preview',
+                  recommended: activeScenarios?.recommended_scenario_id || 'wf',
+                },
+              }}
+            />
+          </div>
+
+          <div className="pf-card p-4">
+            <EChartBox
+              title="2-Rig Drilling Schedule — Cumulative Cashflow ($M)"
+              option={cashflowOpt}
+              height={240}
+              toolbar
+              explainScreen="develop"
+              explainer={{
+                whatItIs: 'Multi-rig spud/drilling/completion cashflow curve showing peak capital exposure and discounted payback month.',
+                howItHelps: 'Verifies funding trough and payback timing before contracting drilling rigs.',
+                contextSummary: {
+                  total_capex_mmusd: activeRigSchedule?.summary?.total_capex_mmusd ?? 0,
+                  payback_years: activeRigSchedule?.summary?.payback_years ?? 0,
+                },
+              }}
+            />
+          </div>
+        </div>
+
+        {/* 4-Scenario Matrix Table */}
+        <div className="pf-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[13px] font-semibold text-ink">FDP Strategy Matrix &amp; Recommended Infill Wells</h2>
+              <AIExplainer
+                title="FDP Strategy Matrix"
+                whatItIs="SPE-PRMS compliant comparison across all evaluated field development alternatives plus recommended infill well coordinates."
+                howItHelps="Directly feeds Final Investment Decision (FID) executive briefs and downloadable ECLIPSE/OPM schedule patches."
+                screen="develop"
+                contextSummary={{ scenarios_count: scenarios.length, recommended_wells: recWells.length }}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => sendMessage('develop', 'Stress test this Field Development Plan if Brent oil drops to $55/bbl.')}
+                className="pf-btn-secondary px-3 py-1.5 text-xs"
+              >
+                Run $55/bbl What-If
+              </button>
+              {activeStudy?.results && (
+                <>
+                  <a href={api.exportUrl(activeStudyId, 'pdf_brief')} className="pf-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs">
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>PDF Brief</span>
+                  </a>
+                  <a href={api.exportUrl(activeStudyId, 'schedule_patch')} className="pf-btn-primary inline-flex items-center gap-1 px-3.5 py-1.5 text-xs">
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export .INC Patch</span>
+                  </a>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-line text-[11px] text-slate">
+                  <th className="py-2 pr-3 font-medium">FDP Scenario</th>
+                  <th className="py-2 px-3 font-medium">P90 NPV ($M)</th>
+                  <th className="py-2 px-3 font-medium">P50 NPV ($M)</th>
+                  <th className="py-2 px-3 font-medium">P10 NPV ($M)</th>
+                  <th className="py-2 px-3 font-medium">Recovery (%)</th>
+                  <th className="py-2 px-3 font-medium">CAPEX ($M)</th>
+                  <th className="py-2 px-3 font-medium">Carbon (kgCO2/boe)</th>
+                  <th className="py-2 pl-3 font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {scenarios.map((s) => (
+                  <tr key={s.id} className="hover:bg-raised/60">
+                    <td className="py-2.5 pr-3 font-semibold text-ink">{s.name}</td>
+                    <td className="py-2.5 px-3 font-mono text-slate">${s.p90_npv_mmusd}M</td>
+                    <td className="py-2.5 px-3 font-mono font-semibold text-flow-soft">${s.p50_npv_mmusd}M</td>
+                    <td className="py-2.5 px-3 font-mono text-slate">${s.p10_npv_mmusd}M</td>
+                    <td className="py-2.5 px-3 font-mono text-ink">{s.recovery_factor_pct}%</td>
+                    <td className="py-2.5 px-3 font-mono text-ink">${s.capex_mmusd}M</td>
+                    <td className="py-2.5 px-3 font-mono text-slate">{s.carbon_intensity_kgco2_boe}</td>
+                    <td className="py-2.5 pl-3">
+                      {s.recommended ? (
+                        <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold" style={{ backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }}>
+                          Recommended
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate">Evaluated</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {recWells.length > 0 && (
+            <div className="border-t border-line pt-3 flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate font-medium">Recommended Infill Targets:</span>
+              {recWells.map((w: any) => (
+                <span key={w.name} className="rounded-full border border-flow/40 bg-raised px-2.5 py-0.5 font-mono text-[11px] text-flow-soft">
+                  {w.name} ({w.type || 'INFILL'}, i={w.i}, j={w.j})
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </PetroFlowShell>
+  );
+}

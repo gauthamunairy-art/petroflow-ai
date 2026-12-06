@@ -1,0 +1,720 @@
+/** PetroFlow AI v2 — Typed REST & SSE API client + Advanced Workstation Contracts. */
+
+export type UnitMode = 'METRIC' | 'FIELD';
+
+export interface PublicDataset {
+  id: string;
+  name: string;
+  field_name: string;
+  kind: string;
+  description: string;
+  licence: string;
+  unit_system: UnitMode;
+  file_count: number;
+  size_bytes: number;
+  available: boolean;
+}
+
+export interface StudySummary {
+  solver_tier?: string;
+  ooip_sm3?: number;
+  recovery_factor?: number;
+  final_water_cut?: number;
+  npv_mmusd?: number;
+  irr_pct?: number | null;
+  breakeven_usd_bbl?: number | null;
+  p90_npv_mmusd?: number;
+  p50_npv_mmusd?: number;
+  p10_npv_mmusd?: number;
+  active_cells?: number;
+  well_count?: number;
+  new_wells?: number;
+  guardrails_passed?: boolean;
+}
+
+export interface StudyFile {
+  id: string;
+  rel_path: string;
+  kind: string;
+  size_bytes: number;
+  sha256: string;
+  created_at: number;
+}
+
+export interface QCIssue {
+  severity: 'ERROR' | 'WARN' | 'INFO';
+  location: string;
+  issue: string;
+  fix: string;
+}
+
+export interface MissingFile {
+  filename: string;
+  referenced_at: string;
+  reason: string;
+}
+
+export interface QCReport {
+  status?: string;
+  data_kind?: string;
+  unit_system?: UnitMode;
+  is_complete?: boolean;
+  error_count?: number;
+  warning_count?: number;
+  missing_files?: MissingFile[];
+  issues?: QCIssue[];
+  sections?: Record<string, boolean> | null;
+  detected?: {
+    deck_file?: string | null;
+    grid_dims?: number[] | null;
+    deck_wells?: number;
+    production_rows?: number;
+    production_wells?: number;
+    production_date_range?: [string, string] | null;
+    well_logs?: number;
+    pdf_reports?: number;
+  };
+  available_workflows?: string[];
+}
+
+export interface AssumptionItem {
+  key: string;
+  label: string;
+  value: number;
+  unit: string;
+  group: string;
+  source: string;
+  note?: string;
+  approved: boolean;
+  min?: number | null;
+  max?: number | null;
+}
+
+export interface StudyRecord {
+  id: string;
+  owner_id: string;
+  name: string;
+  field_name: string;
+  asset_type: string;
+  unit_system: UnitMode;
+  status: string;
+  solver_tier: string;
+  data_kind: string;
+  assumptions: AssumptionItem[];
+  qc: QCReport;
+  summary: StudySummary;
+  results?: Record<string, any>;
+  files?: StudyFile[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface RunStep {
+  id: string;
+  label: string;
+  stage: number;
+  status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED';
+  duration_s: number;
+  detail: string;
+}
+
+export interface RunRecord {
+  id: string;
+  study_id: string;
+  workflow: string;
+  status: string;
+  progress: number;
+  steps: RunStep[];
+  logs: { ts: string; level: string; message: string }[];
+  error?: string | null;
+  started_at?: number;
+  finished_at?: number;
+}
+
+export interface ApprovalRecord {
+  id: string;
+  study_id: string;
+  category: string;
+  title: string;
+  payload: Record<string, any>;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  decided_by?: string | null;
+  decided_at?: number | null;
+  comment?: string;
+  created_at: number;
+}
+
+export interface GridPayload {
+  study_id: string;
+  variant: string;
+  solver_tier: string;
+  grid_meta: {
+    nx: number;
+    ny: number;
+    nz: number;
+    dx_m: number;
+    dy_m: number;
+    dz_m: number;
+    top_depth_m: number;
+    active_cells: number;
+    poro: number[];
+    permx_md: number[];
+    top_surface_m?: number[];
+    faults?: { name: string; throw_m: number; a: number; b: number; c: number }[];
+  };
+  wells: {
+    name: string;
+    type: 'PRODUCER' | 'INJECTOR';
+    i: number;
+    j: number;
+    k1: number;
+    k2: number;
+    bhp_bar: number;
+    cum_oil_sm3: number;
+    cum_water_sm3: number;
+    cum_winj_sm3: number;
+    trajectory: { x: number; y: number; z: number; md: number }[];
+  }[];
+  snapshots: {
+    step: number;
+    day: number;
+    pressure_bar: number[];
+    sw: number[];
+    oil_sat: number[];
+  }[];
+}
+
+// --- Advanced Screen Payloads ---
+export interface WellLogTrack {
+  well_name: string;
+  well_type?: string;
+  source_file: string;
+  provenance_tier: 'measured_las' | 'grid_petrophysical_column';
+  depth_unit: 'ft' | 'm';
+  md: number[];
+  gr_api: number[];
+  res_deep_ohmm: number[];
+  nphi_frac: number[];
+  rhob_gcc: number[];
+  perforations: { top_md: number; bottom_md: number }[];
+  stats: {
+    mean_gr_api: number;
+    mean_nphi: number;
+    mean_rhob: number;
+    max_res_ohmm: number;
+    net_pay_intervals: number;
+  };
+}
+
+export interface CorrelationPayload {
+  study_id: string;
+  study_name: string;
+  unit_system: UnitMode;
+  provenance_tier: 'measured_las' | 'grid_petrophysical_column';
+  wells: WellLogTrack[];
+  default_well: string | null;
+}
+
+export interface NodalPayload {
+  study_id: string;
+  well_name: string;
+  available_wells: string[];
+  unit_system: UnitMode;
+  tvd_ft: number;
+  parameters: {
+    p_res_psia: number;
+    water_cut_pct: number;
+    gor_scf_stb: number;
+    skin: number;
+    choke_64: number;
+  };
+  kpis: {
+    operating_rate_stbd: number;
+    operating_rate_sm3d: number;
+    flowing_bhp_psia: number;
+    flowing_bhp_bar: number;
+    choke_label: string;
+    lift_status: string;
+    lift_severity: 'emerald' | 'cyan' | 'rose';
+    aof_qmax_stbd: number;
+  };
+  curves: {
+    rates_stbd: number[];
+    ipr_psia: number[];
+    vlp_3_5_psia: number[];
+    vlp_4_5_psia: number[];
+    vlp_5_5_psia: number[];
+  };
+  intersections: Record<string, { rate_stbd: number | null; bhp_psia: number | null }>;
+  esp_table: {
+    stages: number;
+    head_ft: number;
+    dp_psi: number;
+    calculated_bhp_psia: number;
+    calculated_bhp_bar: number;
+    projected_rate_stbd: number;
+    lift_status: 'Optimal' | 'Low Head' | 'High Head';
+  }[];
+}
+
+export interface RigSchedulePayload {
+  study_id: string;
+  study_name: string;
+  unit_system: UnitMode;
+  summary: {
+    active_rigs: number;
+    total_wells: number;
+    total_capex_mmusd: number;
+    peak_cash_exposure_mmusd: number;
+    payback_years: number;
+    breakeven_month: number | null;
+    end_cum_dcf_mmusd: number;
+  };
+  rigs: string[];
+  horizon_months: number;
+  gantt: {
+    well: string;
+    rig: string;
+    well_type: string;
+    is_infill: boolean;
+    capex_mmusd: number;
+    first_oil_month: number;
+    phases: { name: string; start_month: number; end_month: number; color: string }[];
+  }[];
+  cashflow: {
+    months: number[];
+    monthly_capex_mmusd: number[];
+    cum_discounted_cashflow_mmusd: number[];
+  };
+}
+
+export interface ScenariosPayload {
+  study_id: string;
+  study_name: string;
+  unit_system: UnitMode;
+  recommended_scenario_id: string;
+  scenarios: {
+    id: string;
+    name: string;
+    tagline: string;
+    p50_npv_mmusd: number;
+    p90_npv_mmusd: number;
+    p10_npv_mmusd: number;
+    recovery_factor_pct: number;
+    irr_pct: number | null;
+    capex_mmusd: number;
+    peak_oil_rate: number;
+    peak_oil_unit: string;
+    water_handling: number;
+    water_unit: string;
+    carbon_intensity_kgco2_boe: number;
+    solver_verified: string;
+    opm_verified: boolean;
+    recommended: boolean;
+    sparkline: number[];
+    radar_scores: number[];
+  }[];
+  radar_axes: string[];
+  radar_series: { id: string; name: string; values: number[] }[];
+}
+
+// --- Autonomous Agent & Eval Payloads ---
+export type AgentRoute = 'workstation' | 'correlation' | 'nodal' | 'rig-schedule' | 'scenarios' | 'analytics' | 'qc';
+
+export interface AgentToolStep {
+  tool: string;
+  args: Record<string, any>;
+  output: Record<string, any>;
+  thought: string;
+}
+
+export interface AgentPopup {
+  title: string;
+  question: string;
+  kind: 'confirm_options' | 'upload_missing' | 'approve_fdp';
+  options?: string[];
+  missing_files?: string[];
+}
+
+export interface CriticVerdict {
+  passed: boolean;
+  groundedness_score: number;
+  checks: { name: string; passed: boolean; detail: string }[];
+  warnings: string[];
+}
+
+export interface AIConfigInfo {
+  provider: string;
+  base_url: string;
+  model: string;
+  has_key: boolean;
+  recommended_models?: { id: string; label: string }[];
+}
+
+export interface AITestResult {
+  connected: boolean;
+  http_status: number;
+  latency_ms: number;
+  model: string;
+  detail: string;
+}
+
+export interface ChatWidgetSpec {
+  type: '3d_model' | 'production_chart' | 'scenarios_table' | 'uncertainty_chart' | 'well_logs';
+  property?: 'porosity' | 'permeability' | 'sw' | 'pressure' | 'oil_sat';
+  title?: string;
+}
+
+export interface CopilotResponse {
+  answer: string;
+  tool_steps?: AgentToolStep[];
+  thinking_steps?: string[];
+  web_sources?: { title: string; url: string }[];
+  ui_widgets?: ChatWidgetSpec[];
+  security_audit?: {
+    status: string;
+    prompt_injection_checked: boolean;
+    secret_redaction_active: boolean;
+    numeric_critic_passed: boolean;
+  };
+  popup?: AgentPopup | null;
+  navigate_route?: AgentRoute | null;
+  refresh_study?: boolean;
+  critic_verdict?: CriticVerdict | null;
+  scenario_delta?: {
+    changes: string[];
+    base_npv_mmusd: number;
+    scenario_npv_mmusd: number;
+    npv_delta_mmusd: number;
+    npv_delta_pct: number;
+    base_irr_pct: number | null;
+    scenario_irr_pct: number | null;
+    irr_delta_pct: number | null;
+    breakeven_usd_bbl: number | null;
+    payback_yr: number | null;
+  } | null;
+  reasoning_trace: string;
+  source: string;
+  citations: {
+    study_id: string;
+    solver_tier: string;
+    quota: { configured: boolean; model: string; used_rpm: number; max_rpm: number; remaining_rpm: number };
+  };
+}
+
+export interface PersistedAgentMessage {
+  id: string;
+  study_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  reasoning_trace?: string;
+  tool_steps?: AgentToolStep[];
+  scenario_delta?: CopilotResponse['scenario_delta'];
+  popup?: AgentPopup | null;
+  navigate_route?: AgentRoute | null;
+  source?: string;
+  critic_verdict?: CriticVerdict | null;
+  created_at: number;
+}
+
+export interface EvalCaseResult {
+  id: string;
+  category: string;
+  prompt: string;
+  passed: boolean;
+  latency_ms: number;
+  called_tools: string[];
+  navigate_route?: string | null;
+  popup_kind?: string | null;
+  groundedness_score: number;
+  critic_passed: boolean;
+  failures: string[];
+}
+
+export interface EvalRunRecord {
+  id: string;
+  suite_version: string;
+  total_cases: number;
+  passed_cases: number;
+  score_pct: number;
+  metrics: {
+    tool_selection_accuracy_pct: number;
+    numeric_groundedness_pct: number;
+    routing_accuracy_pct: number;
+    prompt_injection_defense_pct: number;
+    avg_latency_ms: number;
+  };
+  results: EvalCaseResult[];
+  created_at: number;
+}
+
+export interface LiveTweakKPIs {
+  ooip_sm3: number;
+  cum_oil_sm3: number;
+  cum_gas_sm3: number;
+  cum_condensate_sm3: number;
+  peak_oil_rate_sm3d: number;
+  avg_oil_rate_sm3d: number;
+  peak_gas_rate_sm3d: number;
+  avg_gas_rate_sm3d: number;
+  peak_water_rate_sm3d: number;
+  avg_water_rate_sm3d: number;
+  peak_condensate_rate_sm3d: number;
+  avg_condensate_rate_sm3d: number;
+  initial_pressure_bar: number;
+  final_pressure_bar: number;
+  recovery_factor: number;
+  final_water_cut: number;
+  material_balance_error: number;
+  npv_mmusd: number;
+  irr_pct?: number | null;
+  breakeven_usd_bbl?: number | null;
+}
+
+export interface AgentOptimumRecord {
+  label?: string;
+  assumptions: Record<string, number>;
+  kpis: LiveTweakKPIs;
+  rationale?: string;
+  candidates_tested?: number;
+  computed_at?: number;
+}
+
+export interface LiveTweakResponse {
+  study: StudyRecord;
+  grid: GridPayload;
+  live_kpis: LiveTweakKPIs;
+  agent_optimum: AgentOptimumRecord;
+  is_at_optimum: boolean;
+}
+
+export interface SystemHealth {
+  status: string;
+  version: string;
+  env: string;
+  opm_flow_available: boolean;
+  builtin_3d_fv_available: boolean;
+  workers: number;
+  nim: { configured: boolean; model: string; used_rpm: number; max_rpm: number; remaining_rpm: number };
+  studies_count: number;
+}
+
+// Direct backend URL for large file uploads (>10MB) and long-running LLM thinking turns (bypasses Next.js 30s rewrite proxy cap)
+const API_BASE = '';
+export function getDirectBackendUrl(): string {
+  if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, '');
+  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    return `${window.location.protocol}//${window.location.hostname}:8000`;
+  }
+  return '';
+}
+
+async function reqDirect<T>(path: string, init?: RequestInit): Promise<T> {
+  const direct = getDirectBackendUrl();
+  const url = direct ? `${direct}${path}` : `${API_BASE}${path}`;
+  const res = await fetch(url, {
+    credentials: 'include',
+    ...init,
+  });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.detail) msg = String(body.detail);
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
+    ...init,
+  });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.detail) msg = String(body.detail);
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => req<SystemHealth>('/api/v1/system/health'),
+  datasets: () => req<{ datasets: PublicDataset[] }>('/api/v1/datasets'),
+  listStudies: () => req<{ studies: StudyRecord[] }>('/api/v1/studies'),
+  createStudy: (payload: { name: string; field_name: string; asset_type: string; unit_system: UnitMode }) =>
+    req<{ study: StudyRecord }>('/api/v1/studies', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  createFromDataset: (dataset_id: string, auto_run = true) =>
+    req<{ study: StudyRecord; run: RunRecord | null }>('/api/v1/studies/from-dataset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataset_id, auto_run }),
+    }),
+  getStudy: (id: string) =>
+    req<{ study: StudyRecord; runs: RunRecord[]; approvals: ApprovalRecord[] }>(`/api/v1/studies/${id}`),
+  deleteStudy: (id: string) => req<{ status: string }>(`/api/v1/studies/${id}`, { method: 'DELETE' }),
+  uploadFiles: async (id: string, files: FileList | File[]) => {
+    const fd = new FormData();
+    Array.from(files).forEach((f) => fd.append('files', f));
+    const direct = getDirectBackendUrl();
+    const res = await fetch(`${direct}/api/v1/studies/${id}/files`, {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = await res.json();
+        if (body?.detail) msg = String(body.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return res.json() as Promise<{ uploaded: StudyFile[]; qc: QCReport; study: StudyRecord }>;
+  },
+  updateAssumptions: (id: string, updates: { key: string; value: number; approved: boolean }[]) =>
+    req<{ assumptions: AssumptionItem[] }>(`/api/v1/studies/${id}/assumptions`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updates }),
+    }),
+  tweakParameters: (id: string, updates: Record<string, number>) =>
+    reqDirect<LiveTweakResponse>(`/api/v1/studies/${id}/tweak`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updates }),
+    }),
+  optimizeParameters: (id: string) =>
+    reqDirect<LiveTweakResponse>(`/api/v1/studies/${id}/optimize-params`, {
+      method: 'POST',
+    }),
+  resetToOptimum: (id: string) =>
+    reqDirect<LiveTweakResponse>(`/api/v1/studies/${id}/reset-optimum`, {
+      method: 'POST',
+    }),
+  startRun: (id: string, workflow = 'full_fdp') =>
+    req<{ run: RunRecord }>(`/api/v1/studies/${id}/runs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workflow }),
+    }),
+  getGrid: (id: string, variant: 'optimal' | 'base' = 'optimal') =>
+    req<GridPayload>(`/api/v1/studies/${id}/grid?variant=${variant}`),
+
+  // Advanced Design Bible Screens
+  getCorrelation: (id: string, unit: UnitMode = 'FIELD') =>
+    req<CorrelationPayload>(`/api/v1/studies/${id}/correlation?unit_system=${unit}`),
+  getNodal: (id: string, unit: UnitMode = 'FIELD', wellName?: string) =>
+    req<NodalPayload>(
+      `/api/v1/studies/${id}/nodal?unit_system=${unit}${wellName ? `&well_name=${encodeURIComponent(wellName)}` : ''}`
+    ),
+  calcNodal: (
+    id: string,
+    payload: {
+      well_name?: string;
+      p_res_psia: number;
+      water_cut_pct: number;
+      gor_scf_stb: number;
+      skin: number;
+      choke_64: number;
+      unit_system: UnitMode;
+    }
+  ) =>
+    req<NodalPayload>(`/api/v1/studies/${id}/nodal/calc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  getRigSchedule: (id: string, unit: UnitMode = 'FIELD') =>
+    req<RigSchedulePayload>(`/api/v1/studies/${id}/rig-schedule?unit_system=${unit}`),
+  getScenarios: (id: string, unit: UnitMode = 'FIELD') =>
+    req<ScenariosPayload>(`/api/v1/studies/${id}/scenarios?unit_system=${unit}`),
+
+  // Approvals & Exports
+  decideApproval: (approvalId: string, status: 'APPROVED' | 'REJECTED', comment = '') =>
+    req<{ approval: ApprovalRecord }>(`/api/v1/approvals/${approvalId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, comment }),
+    }),
+  exportUrl: (id: string, kind: 'schedule_patch' | 'pdf_brief' | 'csv' | 'manifest') =>
+    `/api/v1/studies/${id}/exports/${kind}`,
+
+  // Autonomous Agent, Persistent Memory & Formal Evals
+  getAgentMessages: (id: string) => req<{ messages: PersistedAgentMessage[] }>(`/api/v1/studies/${id}/agent/messages`),
+  clearAgentMessages: (id: string) => req<{ status: string }>(`/api/v1/studies/${id}/agent/messages`, { method: 'DELETE' }),
+  autostartAgent: (id: string, trigger = 'open') =>
+    reqDirect<{ already_started: boolean; reply?: CopilotResponse; messages: PersistedAgentMessage[] }>(
+      `/api/v1/studies/${id}/agent/autostart`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trigger }),
+      }
+    ),
+  askCopilot: (
+    id: string,
+    question: string,
+    history: { role: string; content: string }[] = [],
+    view_context?: Record<string, any> | null,
+    enable_web = true
+  ) =>
+    reqDirect<CopilotResponse>(`/api/v1/studies/${id}/copilot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, history, view_context: view_context ?? null, enable_web }),
+    }),
+  getAIConfig: () => req<AIConfigInfo>('/api/v1/ai/config'),
+  updateAIConfig: (payload: { provider: string; base_url: string; model: string; api_key?: string }) =>
+    req<AIConfigInfo>('/api/v1/ai/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  testAIConnection: () => req<AITestResult>('/api/v1/ai/test', { method: 'POST' }),
+  getEvals: () => req<{ eval_run: EvalRunRecord }>('/api/v1/ai/evals'),
+  runEvals: () => req<{ eval_run: EvalRunRecord }>('/api/v1/ai/evals/run', { method: 'POST' }),
+};
+
+// Unit display converters (backend canonical: sm3, sm3/d, bar)
+const SM3_TO_BBL = 1 / 0.158987294928;
+const BAR_TO_PSI = 14.503773773;
+
+export function fmtRate(sm3d: number | undefined | null, mode: UnitMode): { val: number; unit: string } {
+  const v = Number(sm3d ?? 0);
+  if (mode === 'FIELD') return { val: Math.round(v * SM3_TO_BBL), unit: 'stb/d' };
+  return { val: Math.round(v), unit: 'Sm³/d' };
+}
+
+export function fmtVolumeMM(sm3: number | undefined | null, mode: UnitMode): string {
+  const v = Number(sm3 ?? 0);
+  if (mode === 'FIELD') return `${((v * SM3_TO_BBL) / 1e6).toFixed(2)} MMstb`;
+  return `${(v / 1e6).toFixed(2)} MMSm³`;
+}
+
+export function fmtPressure(bar: number | undefined | null, mode: UnitMode): string {
+  const v = Number(bar ?? 0);
+  if (mode === 'FIELD') return `${Math.round(v * BAR_TO_PSI).toLocaleString()} psia`;
+  return `${v.toFixed(1)} bar`;
+}
+
+export function fmtBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}

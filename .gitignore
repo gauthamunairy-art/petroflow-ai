@@ -3,6 +3,14 @@
 .env.local
 .env.*.local
 ! .env.example
+.llm_runtime.json
+.session_secret
+admin_credentials.txt
+
+# Python virtual environments
+.venv/
+venv/
+backend/.venv/
 
 # Claude Code local tooling (may contain session keys / handoff notes)
 .claude/
@@ -67,3 +75,10 @@ backend/*nim_test_out.txt
 # Playwright E2E output artifacts
 frontend/test-results/
 frontend/playwright-report/
+
+# Large raw public datasets (reproducible via scripts/fetch_datasets.py)
+# Kept tracked: datasets/README.md, datasets/manifest.json, datasets/volve/volve_monthly_production.csv
+datasets/opm/
+datasets/volve/*.xlsx
+datasets/las/
+

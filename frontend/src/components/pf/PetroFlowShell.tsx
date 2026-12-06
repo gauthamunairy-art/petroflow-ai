@@ -1,0 +1,342 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  Compass,
+  FolderUp,
+  Layers,
+  Box,
+  GitBranch,
+  Activity,
+  Waves,
+  LineChart,
+  SlidersHorizontal,
+  MapPin,
+  Search,
+  Sun,
+  Moon,
+  ChevronDown,
+  Plus,
+} from 'lucide-react';
+import { ScreenSlug, usePFStore } from '@/lib/pfStore';
+import { StrataLogo } from './StrataLogo';
+import { AgentPanel } from './AgentPanel';
+import { CommandPalette } from './CommandPalette';
+import { NewStudyModal } from './NewStudyModal';
+import { AIConfigModal } from './AIConfigModal';
+import { AgentPopupModal } from './AgentPopupModal';
+import { ParameterTweakDrawer } from './ParameterTweakDrawer';
+
+export interface NavItemDef {
+  slug: ScreenSlug;
+  short: string;
+  title: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+}
+
+export const NAV_ITEMS: NavItemDef[] = [
+  { slug: 'mission', short: 'Mission', title: 'Mission Control', href: '/workspace', icon: Compass },
+  { slug: 'data-hub', short: 'Data Hub', title: 'Data Hub & Agent Intake', href: '/workspace/data-hub', icon: FolderUp },
+  { slug: 'interpret', short: 'Interpret', title: 'Subsurface Interpretation', href: '/workspace/interpret', icon: Layers },
+  { slug: 'model-3d', short: '3D Model', title: '3D Static Model', href: '/workspace/model-3d', icon: Box },
+  { slug: 'agent-plan', short: 'Agent Plan', title: 'Agent Plan & Tool Orchestration', href: '/workspace/agent-plan', icon: GitBranch },
+  { slug: 'simulate', short: 'Simulate', title: 'Simulation Run Monitor', href: '/workspace/simulate', icon: Activity },
+  { slug: 'results-3d', short: '3D Results', title: '3D Dynamic Results', href: '/workspace/results-3d', icon: Waves },
+  { slug: 'forecast', short: 'Forecast', title: 'Forecast & Analytics Dashboard', href: '/workspace/forecast', icon: LineChart },
+  { slug: 'history-match', short: 'History Match', title: 'History Matching & Uncertainty', href: '/workspace/history-match', icon: SlidersHorizontal },
+  { slug: 'develop', short: 'Develop', title: 'Field Development & Economics', href: '/workspace/develop', icon: MapPin },
+];
+
+interface PetroFlowShellProps {
+  screen: ScreenSlug;
+  hideRightAgent?: boolean;
+  fullBleed?: boolean;
+  children: React.ReactNode;
+}
+
+export function PetroFlowShell({
+  screen,
+  hideRightAgent = false,
+  fullBleed = false,
+  children,
+}: PetroFlowShellProps) {
+  const theme = usePFStore((s) => s.theme);
+  const toggleTheme = usePFStore((s) => s.toggleTheme);
+  const unitMode = usePFStore((s) => s.unitMode);
+  const toggleUnitMode = usePFStore((s) => s.toggleUnitMode);
+  const setCommandOpen = usePFStore((s) => s.setCommandOpen);
+  const setNewStudyModalOpen = usePFStore((s) => s.setNewStudyModalOpen);
+  const setAiSettingsOpen = usePFStore((s) => s.setAiSettingsOpen);
+  const openTweakDrawer = usePFStore((s) => s.openTweakDrawer);
+  const activeFieldName = usePFStore((s) => s.activeFieldName);
+  const activeStudyId = usePFStore((s) => s.activeStudyId);
+  const liveStudies = usePFStore((s) => s.liveStudies);
+  const selectStudy = usePFStore((s) => s.selectStudy);
+  const bootstrapBackend = usePFStore((s) => s.bootstrapBackend);
+  const loadLiveStudies = usePFStore((s) => s.loadLiveStudies);
+  const backendOnline = usePFStore((s) => s.backendOnline);
+
+  const [studyMenuOpen, setStudyMenuOpen] = useState(false);
+
+  useEffect(() => {
+    bootstrapBackend();
+  }, [bootstrapBackend]);
+
+  const handleToggleStudyMenu = () => {
+    const next = !studyMenuOpen;
+    setStudyMenuOpen(next);
+    if (next) loadLiveStudies();
+  };
+
+  const currentNav = NAV_ITEMS.find((n) => n.slug === screen) ?? NAV_ITEMS[0]!;
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-basin text-ink">
+      {/* 56px Top Bar */}
+      <header className="flex h-[56px] shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-3.5 z-30">
+        {/* Left: Brand + Live Study Switcher */}
+        <div className="flex items-center gap-3 min-w-0">
+          <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
+            <StrataLogo size={30} />
+            <div className="leading-tight hidden sm:block">
+              <div className="font-display text-[15px] font-bold tracking-tight text-ink group-hover:text-flow-soft transition-colors">
+                PetroFlow AI
+              </div>
+              <div className="text-[10px] text-slate">Agentic subsurface simulation</div>
+            </div>
+          </Link>
+
+          <div className="h-5 w-px bg-line hidden md:block" aria-hidden="true" />
+
+          {/* Study switcher dropdown */}
+          <div className="relative min-w-0">
+            <button
+              type="button"
+              onClick={handleToggleStudyMenu}
+              className="flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-xs hover:bg-raised transition-colors max-w-[300px]"
+            >
+              <span className="font-medium text-ink truncate">{activeFieldName}</span>
+              <span className="text-slate">/</span>
+              <span className="text-slate truncate">{currentNav.short}</span>
+              <ChevronDown className="h-3.5 w-3.5 text-slate shrink-0" aria-hidden="true" />
+            </button>
+
+            {studyMenuOpen && (
+              <div className="absolute left-0 top-full mt-1.5 z-40 w-80 max-h-[420px] overflow-y-auto rounded-[12px] border border-line-strong bg-panel p-1.5 shadow-xl space-y-1">
+                <div className="flex items-center justify-between px-2.5 py-1">
+                  <span className="text-[11px] font-medium text-slate">
+                    Studies ({liveStudies.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudyMenuOpen(false);
+                      setNewStudyModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-flow-soft hover:underline"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>New Study</span>
+                  </button>
+                </div>
+
+                {liveStudies.length === 0 && (
+                  <div className="px-2.5 py-2 text-[11px] text-slate">
+                    No backend studies yet. Click <strong>New Study</strong> to upload files or load Volve / SPE9 / SPE1 / Norne.
+                  </div>
+                )}
+
+                {liveStudies.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => {
+                      setStudyMenuOpen(false);
+                      selectStudy(st.id);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-[8px] px-2.5 py-2 text-left text-xs transition-colors ${
+                      activeStudyId === st.id ? 'bg-raised text-flow-soft font-semibold' : 'text-ink hover:bg-raised'
+                    }`}
+                  >
+                    <div className="truncate pr-2">
+                      <div className="truncate">{st.name}</div>
+                      <div className="text-[10px] text-slate truncate">
+                        {st.field_name || st.data_kind} · {st.summary?.well_count ?? 0} wells
+                      </div>
+                    </div>
+                    <span
+                      className="rounded-full px-2 py-0.5 text-[9px] font-mono font-semibold shrink-0"
+                      style={
+                        st.status === 'COMPLETED'
+                          ? { backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }
+                          : st.status === 'BLOCKED'
+                          ? { backgroundColor: 'var(--c-chip-err-bg)', color: 'var(--c-chip-err-fg)' }
+                          : { backgroundColor: 'var(--c-chip-warn-bg)', color: 'var(--c-chip-warn-fg)' }
+                      }
+                    >
+                      {st.status}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Center: Command bar (Ctrl K) */}
+        <button
+          type="button"
+          onClick={() => setCommandOpen(true)}
+          className="hidden xl:flex w-full max-w-[360px] items-center justify-between gap-3 rounded-full border border-line bg-basin/80 px-3.5 py-1.5 text-xs text-slate hover:border-line-strong hover:text-ink transition-colors"
+        >
+          <span className="flex items-center gap-2 truncate">
+            <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Search wells, screens, or ask PetroFlow</span>
+          </span>
+          <kbd className="rounded bg-raised px-1.5 py-0.5 font-mono text-[10px] text-slate border border-line shrink-0">
+            Ctrl K
+          </kbd>
+        </button>
+
+        {/* Right: Tune Params, + New Study, Theme toggle, Units, Agent Status */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => openTweakDrawer(`${currentNav.title} Source Values`, 'all')}
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 py-1.5 text-[11px] font-medium text-ink hover:border-flow hover:text-flow-soft transition-colors"
+            title="Inspect source values, find Agent Optimum, or tweak pressure/oil/gas/water/condensate live"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-flow-soft" aria-hidden="true" />
+            <span className="hidden md:inline">Tune Params</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setNewStudyModalOpen(true)}
+            className="pf-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px]"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>New Study</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to Daylight white and green theme' : 'Switch to Obsidian Gold dark theme'}
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 py-1 text-[11px] font-medium text-ink hover:border-flow transition-colors"
+          >
+            {theme === 'dark' ? (
+              <>
+                <Sun className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
+                <span className="hidden sm:inline">Daylight</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-3.5 w-3.5 text-flow" aria-hidden="true" />
+                <span className="hidden sm:inline">Obsidian</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleUnitMode}
+            className="hidden md:inline-flex items-center rounded-full border border-line bg-raised px-2.5 py-1 font-mono text-[10px] font-medium text-slate hover:text-ink hover:border-flow transition-colors"
+            title="Switch FIELD (stb/d, psia) vs METRIC (Sm³/d, bar)"
+          >
+            {unitMode}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAiSettingsOpen(true)}
+            className="hidden lg:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-90"
+            style={
+              backendOnline
+                ? { backgroundColor: 'var(--c-chip-done-bg)', color: 'var(--c-chip-done-fg)' }
+                : { backgroundColor: 'var(--c-chip-warn-bg)', color: 'var(--c-chip-warn-fg)' }
+            }
+            title="Click to configure NVIDIA NIM & run Agent Evals"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-current pf-breathe" aria-hidden="true" />
+            <span>{backendOnline ? 'Backend live' : 'Offline preview'}</span>
+          </button>
+
+          <div
+            className="flex h-7 w-7 items-center justify-center rounded-full bg-flow text-[11px] font-bold text-on-flow select-none"
+            title="Lead Petroleum Engineer"
+          >
+            PE
+          </div>
+        </div>
+      </header>
+
+      {/* Main 3-region Workspace */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        {/* 72px Left Navigation Rail */}
+        <nav
+          aria-label="Primary workspace navigation"
+          className="flex w-[72px] shrink-0 flex-col items-center border-r border-line bg-panel py-2 overflow-y-auto"
+        >
+          <div className="flex w-full flex-col items-center gap-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = item.slug === screen;
+              return (
+                <Link
+                  key={item.slug}
+                  href={item.href}
+                  aria-current={active ? 'page' : undefined}
+                  className="group relative flex w-full flex-col items-center justify-center py-1.5 focus-visible:outline-none"
+                >
+                  {active && (
+                    <span
+                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-gold"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span
+                    className={`flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
+                      active
+                        ? 'bg-flow text-on-flow'
+                        : 'text-slate group-hover:bg-raised group-hover:text-ink'
+                    }`}
+                  >
+                    <Icon className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                  </span>
+                  <span
+                    className={`mt-0.5 max-w-[66px] truncate text-[10px] leading-tight transition-colors ${
+                      active ? 'font-semibold text-flow-soft' : 'text-slate group-hover:text-ink'
+                    }`}
+                  >
+                    {item.short}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        </nav>
+
+        {/* Center Main Content */}
+        <main
+          className={`flex-1 min-w-0 min-h-0 ${
+            fullBleed ? 'overflow-hidden relative' : 'overflow-y-auto p-4 lg:p-5'
+          }`}
+        >
+          {children}
+        </main>
+
+        {/* Persistent Right PetroFlow Agent Panel */}
+        {!hideRightAgent && <AgentPanel screen={screen} />}
+      </div>
+
+      <CommandPalette activeScreen={screen} />
+      <NewStudyModal />
+      <AIConfigModal />
+      <AgentPopupModal screen={screen} />
+      <ParameterTweakDrawer />
+    </div>
+  );
+}
