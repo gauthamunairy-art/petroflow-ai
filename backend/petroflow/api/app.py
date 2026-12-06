@@ -74,11 +74,74 @@ app = FastAPI(title="PetroFlow AI", version=__version__, docs_url="/api/docs", r
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_origin_regex=None if settings.is_production else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origin_regex=(
+        settings.CORS_ORIGIN_REGEX.strip()
+        if settings.CORS_ORIGIN_REGEX.strip()
+        else (None if settings.is_production else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$")
+    ),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+def _auto_seed_initial_study() -> None:
+    """On fresh ephemeral boots (e.g. Render Free), seed SPE9 automatically if no studies exist."""
+    if not settings.AUTO_SEED_DEMO or store.list_studies():
+        return
+    catalog = _discover_public_datasets()
+    ds = catalog.get("opm_spe9") or next((d for d in catalog.values() if d.get("available")), None)
+    if not ds or not ds.get("available"):
+        return
+    admin = store.get_user_by_email(settings.ADMIN_EMAIL)
+    if not admin:
+        return
+    study = store.create_study(
+        admin["id"],
+        name=ds["name"],
+        field_name=ds["field_name"],
+        asset_type="waterflood",
+        unit_system=ds["unit_system"],
+    )
+    study_dir = settings.studies_dir / study["id"]
+    files_dir = study_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    base_parent = ds["_paths"][0].parent
+    for src in ds["_paths"]:
+        try:
+            rel = src.relative_to(base_parent)
+        except ValueError:
+            rel = Path(src.name)
+        dst = confine_path(files_dir, rel)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        store.add_file(
+            study["id"],
+            str(rel).replace("\\", "/"),
+            dst,
+            src.suffix.lower().lstrip("."),
+            dst.stat().st_size,
+            sha256_file(dst),
+        )
+    audit = audit_study_workspace(study_dir)
+    store.update_study(
+        study["id"],
+        qc=audit["qc"],
+        assumptions=audit["assumptions"],
+        data_kind=audit["data_kind"],
+        status=audit["status"],
+        unit_system=audit["qc"]["unit_system"],
+    )
+    if audit["qc"]["is_complete"]:
+        launch_workflow(study["id"], "full_fdp")
+
+
+@app.on_event("startup")
+def _on_startup_seed() -> None:
+    try:
+        _auto_seed_initial_study()
+    except Exception:
+        pass
 
 
 @app.middleware("http")

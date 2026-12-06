@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     # --- server -----------------------------------------------------------
     ENV: str = "development"  # "production" enables Secure cookies + HSTS
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    CORS_ORIGIN_REGEX: str = ""
+    AUTO_SEED_DEMO: bool = True
     DATA_DIR: Path = BACKEND_DIR / "var"
     DATASETS_DIR: Path = REPO_DIR / "datasets"
 

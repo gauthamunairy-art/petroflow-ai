@@ -653,7 +653,7 @@ export const api = {
       body: JSON.stringify({ status, comment }),
     }),
   exportUrl: (id: string, kind: 'schedule_patch' | 'pdf_brief' | 'csv' | 'manifest') =>
-    `/api/v1/studies/${id}/exports/${kind}`,
+    `${getDirectBackendUrl()}/api/v1/studies/${id}/exports/${kind}`,
 
   // Autonomous Agent, Persistent Memory & Formal Evals
   getAgentMessages: (id: string) => req<{ messages: PersistedAgentMessage[] }>(`/api/v1/studies/${id}/agent/messages`),
