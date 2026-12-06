@@ -92,7 +92,7 @@ export function AIExplainer({
 
       {open && (
         <div
-          className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 z-40 w-[305px] rounded-[14px] border border-line-strong bg-panel p-3.5 text-left space-y-2.5"
+          className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-full sm:mt-2 z-50 sm:w-[305px] rounded-[14px] border border-line-strong bg-panel p-3.5 text-left space-y-2.5"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <div className="flex items-start justify-between gap-2">

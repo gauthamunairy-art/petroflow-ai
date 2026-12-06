@@ -45,7 +45,7 @@ function Inline3DWidget({ spec, expanded }: { spec: ChatWidgetSpec; expanded: bo
           </button>
         </div>
       </div>
-      <div style={{ height: expanded ? 360 : 210 }} className="w-full">
+      <div style={{ height: expanded ? 'min(340px, 42dvh)' : 210 }} className="w-full">
         <Reservoir3DCanvas liveGrid={activeGrid} property={prop} compact={!expanded} stageMode="always-dark" />
       </div>
     </div>
@@ -115,13 +115,22 @@ function InlineScenariosWidget({ spec, expanded }: { spec: ChatWidgetSpec; expan
   const openTweakDrawer = usePFStore((s) => s.openTweakDrawer);
   const scenarios = activeScenarios?.scenarios || [];
 
+  const shortName = (name: string) => {
+    const low = name.toLowerCase();
+    if (low.includes('do-nothing') || low.includes('base')) return 'Base';
+    if (low.includes('esp')) return 'ESP Lift';
+    if (low.includes('infill')) return 'Infill';
+    if (low.includes('co2') || low.includes('eor')) return 'CO2-EOR';
+    return name.slice(0, 12);
+  };
+
   const option: EChartsOption = useMemo(
     () => ({
       backgroundColor: 'transparent',
       grid: { left: 46, right: 12, top: 24, bottom: 28 },
       legend: { top: 0, right: 6, textStyle: { color: pal.slate, fontSize: 10 } },
       tooltip: { trigger: 'axis', backgroundColor: pal.tooltipBg, borderColor: pal.tooltipBorder, textStyle: { color: '#F2F4F8', fontSize: 10 } },
-      xAxis: { type: 'category', data: scenarios.map((s) => s.name), axisLabel: { color: pal.ink, fontSize: 9, interval: 0 }, axisLine: { lineStyle: { color: pal.grid } } },
+      xAxis: { type: 'category', data: scenarios.map((s) => shortName(s.name)), axisLabel: { color: pal.ink, fontSize: 9.5, interval: 0 }, axisLine: { lineStyle: { color: pal.grid } } },
       yAxis: { type: 'value', axisLabel: { color: pal.slate, fontSize: 9 }, splitLine: { lineStyle: { color: pal.grid } } },
       series: [
         { name: 'P50 NPV ($M)', type: 'bar', data: scenarios.map((s) => s.p50_npv_mmusd), barMaxWidth: 26, itemStyle: { color: pal.flow, borderRadius: [4, 4, 0, 0] } },

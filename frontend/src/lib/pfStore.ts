@@ -138,6 +138,8 @@ interface PFState {
   setAgentCollapsed: (v: boolean) => void;
   agentExpanded: boolean;
   setAgentExpanded: (v: boolean) => void;
+  mobileAgentOpen: boolean;
+  setMobileAgentOpen: (v: boolean) => void;
 
   commandOpen: boolean;
   setCommandOpen: (v: boolean) => void;
@@ -259,6 +261,8 @@ export const usePFStore = create<PFState>((set, get) => ({
   setAgentCollapsed: (agentCollapsed) => set({ agentCollapsed }),
   agentExpanded: false,
   setAgentExpanded: (agentExpanded) => set({ agentExpanded, agentCollapsed: false }),
+  mobileAgentOpen: false,
+  setMobileAgentOpen: (mobileAgentOpen) => set({ mobileAgentOpen }),
 
   commandOpen: false,
   setCommandOpen: (commandOpen) => set({ commandOpen }),
@@ -377,8 +381,8 @@ export const usePFStore = create<PFState>((set, get) => ({
   liveStudies: [],
 
   activeStudyId: 'kestrel-demo',
-  activeStudyName: 'Kestrel Demo (Offline Preview)',
-  activeFieldName: 'Kestrel Field',
+  activeStudyName: 'Loading Study...',
+  activeFieldName: 'PetroFlow Workspace',
   activeStudy: null,
   activeRuns: [],
   activeApprovals: [],
@@ -633,6 +637,7 @@ export const usePFStore = create<PFState>((set, get) => ({
       sending: true,
       sendingStage: 'Starting PetroFlow Agent...',
       agentCollapsed: false,
+      mobileAgentOpen: true,
       messages: [...s.messages, userMsg],
     }));
 

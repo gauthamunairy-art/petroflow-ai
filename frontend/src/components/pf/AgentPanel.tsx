@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   AlertTriangle,
+  X,
 } from 'lucide-react';
 import { AgentMessage, AgentMode, ScreenSlug, usePFStore } from '@/lib/pfStore';
 import { AgentMarkdown } from './AgentMarkdown';
@@ -142,6 +143,8 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
   const setCollapsed = usePFStore((s) => s.setAgentCollapsed);
   const expanded = usePFStore((s) => s.agentExpanded);
   const setExpanded = usePFStore((s) => s.setAgentExpanded);
+  const mobileOpen = usePFStore((s) => s.mobileAgentOpen);
+  const setMobileOpen = usePFStore((s) => s.setMobileAgentOpen);
   const agentMode = usePFStore((s) => s.agentMode);
   const setAgentMode = usePFStore((s) => s.setAgentMode);
   const webSearchEnabled = usePFStore((s) => s.webSearchEnabled);
@@ -162,7 +165,15 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
   const [input, setInput] = useState('');
   const [modeOpen, setModeOpen] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
+  const [shortLandscape, setShortLandscape] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const checkH = () => setShortLandscape(window.innerHeight < 520);
+    checkH();
+    window.addEventListener('resize', checkH);
+    return () => window.removeEventListener('resize', checkH);
+  }, []);
 
   const lastAgentMsg = [...messages].reverse().find((m) => m.role === 'agent');
   const nimKeyNeedsRefresh = Boolean(
@@ -185,13 +196,16 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
   }, [pendingRoute, clearPendingRoute, router, expanded]);
 
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded && !mobileOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setExpanded(false);
+      if (e.key === 'Escape') {
+        if (expanded) setExpanded(false);
+        else if (mobileOpen) setMobileOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [expanded, setExpanded]);
+  }, [expanded, mobileOpen, setExpanded, setMobileOpen]);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -209,7 +223,7 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
     }
   };
 
-  if (collapsed && !expanded) {
+  if (collapsed && !expanded && !mobileOpen) {
     return (
       <aside className="hidden xl:flex w-[52px] shrink-0 flex-col items-center justify-between border-l border-line bg-panel py-4">
         <div className="flex flex-col items-center gap-3">
@@ -233,14 +247,20 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
     );
   }
 
+  // Responsive container:
+  // - Full-Screen Studio: full 100dvh overlay on every device
+  // - Mobile/Tablet (< xl): slide-over sheet when mobileOpen is true, hidden otherwise
+  // - Desktop (xl+): sleek docked right rail
   const wrapperClass = expanded
-    ? 'fixed inset-0 z-40 flex flex-col bg-basin text-ink overflow-hidden'
-    : 'hidden lg:flex w-[372px] shrink-0 flex-col border-l border-line bg-panel h-full overflow-hidden';
+    ? 'fixed inset-0 z-50 flex h-[100dvh] flex-col bg-basin text-ink overflow-hidden'
+    : mobileOpen
+    ? 'fixed inset-0 sm:left-auto sm:w-[440px] z-50 flex h-[100dvh] flex-col border-l border-line-strong bg-panel text-ink shadow-2xl overflow-hidden xl:static xl:z-auto xl:h-full xl:w-[372px] xl:shrink-0 xl:border-line xl:shadow-none'
+    : 'hidden xl:flex w-[372px] shrink-0 flex-col border-l border-line bg-panel h-full overflow-hidden';
 
   return (
     <aside aria-label="PetroFlow Agent" className={wrapperClass}>
-      {/* Calm, Minimalist Header */}
-      <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-line/80 bg-panel px-4">
+      {/* Calm, Minimalist Header (compacts automatically on short mobile landscape) */}
+      <div className={`flex shrink-0 items-center justify-between gap-2 border-b border-line/80 bg-panel px-3.5 sm:px-4 ${shortLandscape ? 'h-[44px]' : 'h-[52px]'}`}>
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`h-2 w-2 shrink-0 rounded-full pf-breathe ${backendOnline ? 'bg-flow' : 'bg-gas'}`}
@@ -337,22 +357,33 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
           </button>
 
           {!expanded && (
-            <button
-              type="button"
-              onClick={() => setCollapsed(true)}
-              aria-label="Collapse agent panel"
-              title="Collapse panel"
-              className="flex h-7 w-7 items-center justify-center rounded-[8px] text-slate hover:bg-raised hover:text-ink transition-colors"
-            >
-              <PanelRightClose className="h-3.5 w-3.5" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setMobileOpen(false)}
+                aria-label="Close agent drawer"
+                title="Close Agent"
+                className="flex xl:hidden h-7 w-7 items-center justify-center rounded-[8px] text-slate hover:bg-raised hover:text-ink transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCollapsed(true)}
+                aria-label="Collapse agent panel"
+                title="Collapse panel"
+                className="hidden xl:flex h-7 w-7 items-center justify-center rounded-[8px] text-slate hover:bg-raised hover:text-ink transition-colors"
+              >
+                <PanelRightClose className="h-3.5 w-3.5" />
+              </button>
+            </>
           )}
         </div>
       </div>
 
       {/* Airy, Borderless Conversation Stream */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
-        <div className={`space-y-6 ${expanded ? 'mx-auto max-w-[820px]' : ''}`}>
+      <div ref={scrollRef} className={`flex-1 overflow-y-auto px-3.5 sm:px-6 ${shortLandscape ? 'py-2.5' : 'py-5'}`}>
+        <div className={`${shortLandscape ? 'space-y-4' : 'space-y-6'} ${expanded ? 'mx-auto max-w-[820px]' : ''}`}>
           {messages.length === 0 && !sending && (
             <div className="pt-6 space-y-5">
               <div className="space-y-1.5">
@@ -476,12 +507,12 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
         </div>
       </div>
 
-      {/* Sleek Single-Surface Composer (Zero Clutter) */}
-      <div className="border-t border-line/80 bg-panel px-4 py-3">
+      {/* Sleek Single-Surface Composer (auto-compacts on short landscape phones!) */}
+      <div className={`border-t border-line/80 bg-panel px-3 sm:px-4 ${shortLandscape ? 'py-1.5' : 'py-3'}`}>
         <div className={`relative ${expanded ? 'mx-auto max-w-[820px]' : ''}`}>
           {promptsOpen && (
             <div
-              className="absolute bottom-full left-0 right-0 mb-2 z-30 rounded-[14px] border border-line-strong bg-panel p-2 space-y-1"
+              className="absolute bottom-full left-0 right-0 mb-2 z-30 max-h-[55dvh] overflow-y-auto rounded-[14px] border border-line-strong bg-panel p-2 space-y-1"
               style={{ boxShadow: 'var(--shadow-float)' }}
             >
               <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate">
@@ -506,19 +537,21 @@ export function AgentPanel({ screen }: { screen: ScreenSlug }) {
 
           <form
             onSubmit={handleSubmit}
-            className="rounded-[16px] border border-line-strong bg-basin/80 px-3.5 py-2.5 transition-colors focus-within:border-flow"
+            className={`rounded-[14px] sm:rounded-[16px] border border-line-strong bg-basin/80 transition-colors focus-within:border-flow ${
+              shortLandscape ? 'px-3 py-1.5' : 'px-3.5 py-2.5'
+            }`}
           >
             <textarea
-              rows={2}
+              rows={shortLandscape ? 1 : 2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Ask PetroFlow Agent, tweak pressure/BHP/condensate, or summon a 3D model..."
               className={`w-full resize-none bg-transparent text-ink placeholder:text-slate/80 focus:outline-none leading-relaxed ${
-                expanded ? 'text-[13.5px]' : 'text-[12px]'
+                expanded && !shortLandscape ? 'text-[13.5px]' : 'text-[12px]'
               }`}
             />
-            <div className="flex items-center justify-between pt-1.5">
+            <div className={`flex items-center justify-between ${shortLandscape ? 'pt-0.5' : 'pt-1.5'}`}>
               <div className="flex items-center gap-1 text-[11px] text-slate">
                 <button
                   type="button"

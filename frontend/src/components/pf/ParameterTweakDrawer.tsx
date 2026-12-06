@@ -195,7 +195,7 @@ export function ParameterTweakDrawer() {
       aria-label="Source Values and Live Parameter Tweak Drawer"
     >
       <div
-        className="flex h-full w-full max-w-[540px] flex-col border-l border-line-strong bg-panel text-ink"
+        className="flex h-[100dvh] w-full max-w-[540px] flex-col border-l border-line-strong bg-panel text-ink"
         style={{ boxShadow: 'var(--shadow-modal)' }}
         onClick={(e) => e.stopPropagation()}
       >

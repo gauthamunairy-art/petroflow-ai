@@ -18,6 +18,9 @@ import {
   Moon,
   ChevronDown,
   Plus,
+  Menu,
+  X,
+  Sparkles,
 } from 'lucide-react';
 import { ScreenSlug, usePFStore } from '@/lib/pfStore';
 import { StrataLogo } from './StrataLogo';
@@ -70,6 +73,8 @@ export function PetroFlowShell({
   const setNewStudyModalOpen = usePFStore((s) => s.setNewStudyModalOpen);
   const setAiSettingsOpen = usePFStore((s) => s.setAiSettingsOpen);
   const openTweakDrawer = usePFStore((s) => s.openTweakDrawer);
+  const setMobileAgentOpen = usePFStore((s) => s.setMobileAgentOpen);
+  const sending = usePFStore((s) => s.sending);
   const activeFieldName = usePFStore((s) => s.activeFieldName);
   const activeStudyId = usePFStore((s) => s.activeStudyId);
   const liveStudies = usePFStore((s) => s.liveStudies);
@@ -79,6 +84,7 @@ export function PetroFlowShell({
   const backendOnline = usePFStore((s) => s.backendOnline);
 
   const [studyMenuOpen, setStudyMenuOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
     bootstrapBackend();
@@ -93,14 +99,23 @@ export function PetroFlowShell({
   const currentNav = NAV_ITEMS.find((n) => n.slug === screen) ?? NAV_ITEMS[0]!;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-basin text-ink">
-      {/* 56px Top Bar */}
-      <header className="flex h-[56px] shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-3.5 z-30">
-        {/* Left: Brand + Live Study Switcher */}
-        <div className="flex items-center gap-3 min-w-0">
-          <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
-            <StrataLogo size={30} />
-            <div className="leading-tight hidden sm:block">
+    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-basin text-ink">
+      {/* Top Bar (adapts cleanly across mobile portrait, mobile landscape, tablet & desktop) */}
+      <header className="flex h-[50px] sm:h-[56px] shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-line bg-panel px-2.5 sm:px-3.5 z-30">
+        {/* Left: Mobile Menu + Brand + Live Study Switcher */}
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            aria-label="Open navigation menu"
+            className="flex md:hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-line bg-raised text-ink hover:border-flow"
+          >
+            <Menu className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <Link href="/" className="flex items-center gap-2 shrink-0 group">
+            <StrataLogo size={28} />
+            <div className="leading-tight hidden lg:block">
               <div className="font-display text-[15px] font-bold tracking-tight text-ink group-hover:text-flow-soft transition-colors">
                 PetroFlow AI
               </div>
@@ -115,16 +130,16 @@ export function PetroFlowShell({
             <button
               type="button"
               onClick={handleToggleStudyMenu}
-              className="flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-xs hover:bg-raised transition-colors max-w-[300px]"
+              className="flex items-center gap-1 sm:gap-1.5 rounded-[8px] px-1.5 sm:px-2 py-1 text-[11.5px] sm:text-xs hover:bg-raised transition-colors max-w-[140px] sm:max-w-[230px] md:max-w-[300px]"
             >
               <span className="font-medium text-ink truncate">{activeFieldName}</span>
-              <span className="text-slate">/</span>
-              <span className="text-slate truncate">{currentNav.short}</span>
+              <span className="text-slate hidden sm:inline">/</span>
+              <span className="text-slate truncate hidden sm:inline">{currentNav.short}</span>
               <ChevronDown className="h-3.5 w-3.5 text-slate shrink-0" aria-hidden="true" />
             </button>
 
             {studyMenuOpen && (
-              <div className="absolute left-0 top-full mt-1.5 z-40 w-80 max-h-[420px] overflow-y-auto rounded-[12px] border border-line-strong bg-panel p-1.5 shadow-xl space-y-1">
+              <div className="fixed sm:absolute left-2.5 right-2.5 sm:left-0 sm:right-auto top-[54px] sm:top-full sm:mt-1.5 z-50 sm:w-80 max-h-[70dvh] overflow-y-auto rounded-[12px] border border-line-strong bg-panel p-1.5 shadow-xl space-y-1">
                 <div className="flex items-center justify-between px-2.5 py-1">
                   <span className="text-[11px] font-medium text-slate">
                     Studies ({liveStudies.length})
@@ -200,12 +215,25 @@ export function PetroFlowShell({
           </kbd>
         </button>
 
-        {/* Right: Tune Params, + New Study, Theme toggle, Units, Agent Status */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Agent (mobile/tablet), Tune Params, + New Study, Theme toggle, Units, Agent Status */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {!hideRightAgent && (
+            <button
+              type="button"
+              onClick={() => setMobileAgentOpen(true)}
+              className="inline-flex xl:hidden items-center gap-1 rounded-full border border-flow/60 bg-raised px-2.5 py-1.5 text-[11px] font-medium text-flow-soft hover:bg-flow hover:text-on-flow transition-colors"
+              title="Open PetroFlow AI Agent"
+            >
+              <Sparkles className={`h-3.5 w-3.5 ${sending ? 'pf-breathe' : ''}`} aria-hidden="true" />
+              <span>Agent</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => openTweakDrawer(`${currentNav.title} Source Values`, 'all')}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 py-1.5 text-[11px] font-medium text-ink hover:border-flow hover:text-flow-soft transition-colors"
+            aria-label="Tune Parameters"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2 sm:px-2.5 py-1.5 text-[11px] font-medium text-ink hover:border-flow hover:text-flow-soft transition-colors"
             title="Inspect source values, find Agent Optimum, or tweak pressure/oil/gas/water/condensate live"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-flow-soft" aria-hidden="true" />
@@ -215,27 +243,28 @@ export function PetroFlowShell({
           <button
             type="button"
             onClick={() => setNewStudyModalOpen(true)}
-            className="pf-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px]"
+            aria-label="New Study"
+            className="pf-btn-primary inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px]"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>New Study</span>
+            <span className="hidden sm:inline">New Study</span>
           </button>
 
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={theme === 'dark' ? 'Switch to Daylight white and green theme' : 'Switch to Obsidian Gold dark theme'}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 py-1 text-[11px] font-medium text-ink hover:border-flow transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2 sm:px-2.5 py-1.5 text-[11px] font-medium text-ink hover:border-flow transition-colors"
           >
             {theme === 'dark' ? (
               <>
                 <Sun className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
-                <span className="hidden sm:inline">Daylight</span>
+                <span className="hidden lg:inline">Daylight</span>
               </>
             ) : (
               <>
                 <Moon className="h-3.5 w-3.5 text-flow" aria-hidden="true" />
-                <span className="hidden sm:inline">Obsidian</span>
+                <span className="hidden lg:inline">Obsidian</span>
               </>
             )}
           </button>
@@ -265,7 +294,7 @@ export function PetroFlowShell({
           </button>
 
           <div
-            className="flex h-7 w-7 items-center justify-center rounded-full bg-flow text-[11px] font-bold text-on-flow select-none"
+            className="hidden sm:flex h-7 w-7 items-center justify-center rounded-full bg-flow text-[11px] font-bold text-on-flow select-none"
             title="Lead Petroleum Engineer"
           >
             PE
@@ -275,10 +304,10 @@ export function PetroFlowShell({
 
       {/* Main 3-region Workspace */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* 72px Left Navigation Rail */}
+        {/* Tablet & Desktop Left Navigation Rail (hidden on mobile phones; replaced by slide-out drawer) */}
         <nav
           aria-label="Primary workspace navigation"
-          className="flex w-[72px] shrink-0 flex-col items-center border-r border-line bg-panel py-2 overflow-y-auto"
+          className="hidden md:flex w-[68px] lg:w-[72px] shrink-0 flex-col items-center border-r border-line bg-panel py-2 overflow-y-auto"
         >
           <div className="flex w-full flex-col items-center gap-1">
             {NAV_ITEMS.map((item) => {
@@ -322,15 +351,95 @@ export function PetroFlowShell({
         {/* Center Main Content */}
         <main
           className={`flex-1 min-w-0 min-h-0 ${
-            fullBleed ? 'overflow-hidden relative' : 'overflow-y-auto p-4 lg:p-5'
+            fullBleed ? 'overflow-hidden relative' : 'overflow-y-auto p-3 sm:p-4 lg:p-5'
           }`}
         >
           {children}
         </main>
 
-        {/* Persistent Right PetroFlow Agent Panel */}
+        {/* Persistent Right PetroFlow Agent Panel (docked on desktop, slide-over sheet on mobile/tablet) */}
         {!hideRightAgent && <AgentPanel screen={screen} />}
       </div>
+
+      {/* Mobile Slide-Out Navigation Drawer (< md) */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-50 flex md:hidden"
+          style={{ backgroundColor: 'var(--c-scrim)', backdropFilter: 'blur(4px)' }}
+          onClick={() => setMobileNavOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Workspace navigation menu"
+        >
+          <div
+            className="flex h-full w-[268px] max-w-[82vw] flex-col border-r border-line-strong bg-panel text-ink shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex h-[52px] items-center justify-between border-b border-line px-4">
+              <div className="flex items-center gap-2">
+                <StrataLogo size={26} />
+                <span className="font-display text-sm font-bold text-ink">PetroFlow AI</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Close navigation menu"
+                className="flex h-7 w-7 items-center justify-center rounded-[8px] text-slate hover:bg-raised hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = item.slug === screen;
+                return (
+                  <Link
+                    key={item.slug}
+                    href={item.href}
+                    onClick={() => setMobileNavOpen(false)}
+                    className={`flex items-center gap-3 rounded-[10px] px-3 py-2 text-xs transition-colors ${
+                      active
+                        ? 'bg-flow text-on-flow font-semibold'
+                        : 'text-ink hover:bg-raised'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{item.title}</span>
+                  </Link>
+                );
+              })}
+            </div>
+
+            <div className="border-t border-line p-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleUnitMode}
+                  className="flex-1 rounded-[8px] border border-line bg-raised px-2.5 py-1.5 font-mono text-[11px] text-ink"
+                >
+                  Units: {unitMode}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    setAiSettingsOpen(true);
+                  }}
+                  className="flex-1 rounded-[8px] border border-line bg-raised px-2.5 py-1.5 text-[11px] text-ink"
+                >
+                  AI Settings
+                </button>
+              </div>
+              <div className="flex items-center gap-2 px-1 text-[10.5px] text-slate">
+                <span className={`h-2 w-2 rounded-full ${backendOnline ? 'bg-flow' : 'bg-gas'}`} />
+                <span>{backendOnline ? 'Backend live' : 'Offline preview'}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <CommandPalette activeScreen={screen} />
       <NewStudyModal />

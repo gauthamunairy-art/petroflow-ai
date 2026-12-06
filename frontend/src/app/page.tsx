@@ -314,7 +314,7 @@ export default function LandingPage() {
           {/* Columns 6–12: Interactive Live 3D Stage with Real Property Toggle */}
           <div className="lg:col-span-7 relative">
             <div
-              className={`relative h-[470px] sm:h-[520px] w-full rounded-[22px] border overflow-hidden transition-colors duration-300 ${
+              className={`relative h-[400px] sm:h-[520px] w-full rounded-[22px] border overflow-hidden transition-colors duration-300 ${
                 isLight
                   ? 'border-[#DCE6DF] bg-[#EEF4F0] shadow-[0_18px_48px_rgba(0,60,30,0.09)]'
                   : 'border-[#26262C] bg-[#050506]'
@@ -332,7 +332,7 @@ export default function LandingPage() {
 
               {/* Top-Left Interactive Property Switcher */}
               <div
-                className={`absolute top-4 left-4 z-20 rounded-[14px] p-3 space-y-2 ${
+                className={`absolute top-3 left-3 right-3 sm:top-4 sm:left-4 sm:right-auto z-20 rounded-[14px] p-2.5 sm:p-3 space-y-2 ${
                   isLight ? 'pf-glass text-[#0E1B14]' : 'pf-glass-dark'
                 }`}
               >
@@ -380,9 +380,9 @@ export default function LandingPage() {
                 </div>
               </div>
 
-              {/* Top-Right Grounded Metrics Pill */}
+              {/* Top-Right Grounded Metrics Pill (desktop/tablet) */}
               <div
-                className={`absolute top-4 right-4 z-20 rounded-[14px] px-3.5 py-2.5 text-right ${
+                className={`hidden sm:block absolute top-4 right-4 z-20 rounded-[14px] px-3.5 py-2.5 text-right ${
                   isLight ? 'pf-glass' : 'pf-glass-dark'
                 }`}
               >
@@ -398,7 +398,7 @@ export default function LandingPage() {
 
               {/* Bottom-Right Live Action Card */}
               <div
-                className={`absolute bottom-4 right-4 z-20 w-[265px] rounded-[14px] p-3 space-y-2 ${
+                className={`absolute bottom-3 left-3 right-3 sm:bottom-4 sm:left-auto sm:right-4 z-20 sm:w-[265px] rounded-[14px] p-2.5 sm:p-3 space-y-1.5 sm:space-y-2 ${
                   isLight ? 'pf-glass' : 'pf-glass-dark'
                 }`}
               >
